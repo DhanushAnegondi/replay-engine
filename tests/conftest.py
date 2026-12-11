@@ -1,10 +1,10 @@
 import os
-from pathlib import Path
 
 import psycopg
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
+from replay.migrate import MIGRATIONS_DIR, apply
+
 ADMIN_DSN = os.environ.get("TEST_ADMIN_DSN", "postgresql://postgres:postgres@localhost:5433/postgres")
 TEST_DB = "warehouse_test"
 KEEP = {"core.city", "ops.schema_migration"}
@@ -17,8 +17,7 @@ def warehouse() -> str:
         admin.execute(f"create database {TEST_DB}")
     dsn = ADMIN_DSN.rsplit("/", 1)[0] + f"/{TEST_DB}"
     with psycopg.connect(dsn) as conn:
-        for path in sorted((ROOT / "sql" / "migrations").glob("*.sql")):
-            conn.execute(path.read_text())
+        apply(conn, MIGRATIONS_DIR)
     return dsn
 
 

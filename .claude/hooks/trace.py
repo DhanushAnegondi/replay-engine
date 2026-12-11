@@ -29,7 +29,9 @@ def main() -> None:
     event = json.load(sys.stdin)
     tool = event.get("tool_name", "")
     response = event.get("tool_response")
-    failed = isinstance(response, dict) and (response.get("is_error") or response.get("interrupted"))
+    failed = event.get("hook_event_name") == "PostToolUseFailure" or (
+        isinstance(response, dict) and bool(response.get("is_error") or response.get("interrupted"))
+    )
     row = {
         "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "event": event.get("hook_event_name"),
@@ -38,7 +40,8 @@ def main() -> None:
         "agent_type": event.get("agent_type") or "lead",
         "tool": tool or None,
         "input": summarize(tool, event.get("tool_input") or {}) if tool else None,
-        "ok": None if response is None else not failed,
+        "ok": False if failed else (None if response is None else True),
+        "error": str(event.get("error"))[:MAX] if event.get("error") else None,
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)
     with OUT.open("a", encoding="utf-8") as fh:
