@@ -5,7 +5,9 @@ Idempotent backfill and replay engine: Airflow 3 + Postgres 17 + PySpark on real
 
 ## Every agent, every task
 - Read `PLAN.md` row for your task. Load each listed skill with the Skill tool before writing code
-  (the governor checks `ledger/trace.jsonl`; a skipped skill is a send-back).
+  (the governor checks `ledger/trace.jsonl`; a skipped skill is a send-back). Skills that refuse the Skill tool
+  (`poteto-mode`, `principle-*`, `tdd`: disable-model-invocation) are loaded by reading
+  `.claude/skills/<name>/SKILL.md` with the Read tool; that read counts.
 - Your role file is `.claude/agents/uni-<pack>/<agent>.md` (or `.claude/agents/<agent>.md`); follow its Steps.
 - Code style: `ponytail` while writing, `ponytail-review` on your diff before handoff. Process: `poteto-mode`.
 - Handoff in the `agent-contract` shape (Status, Changed, Checks with command + exit code, Test RED/GREEN,
