@@ -61,6 +61,13 @@ def test_429_waits_at_least_retry_after_then_succeeds():
     assert len(sleeps) == 1 and sleeps[0] >= 7
 
 
+def test_a_huge_retry_after_is_capped_at_60_seconds():
+    client, _ = client_for(httpx.Response(429, headers={"Retry-After": "86400"}), ok())
+    sleeps = []
+    fetch_quakes(DS, client=client, sleep=sleeps.append)
+    assert sleeps == [60]
+
+
 def test_5xx_and_timeouts_are_retried_with_growing_backoff():
     client, seen = client_for(httpx.Response(503), httpx.ConnectTimeout("slow"), httpx.Response(500), ok())
     sleeps = []

@@ -1,0 +1,282 @@
+import copy
+import hashlib
+import json
+import sys
+import types
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+
+import psycopg
+import pytest
+
+from replay import sources
+from replay.jobs import AuditFailed, MartJob, QuakeJob, WeatherJob, land_quakes, land_weather
+from replay.raw import RawStore
+
+FIXTURES = Path(__file__).parents[1] / "fixtures"
+WEATHER = (FIXTURES / "open_meteo_2024-01-15.json").read_bytes()
+QUAKES = (FIXTURES / "usgs_2024-01-15.json").read_bytes()
+DS = date(2024, 1, 15)
+NEXT_DS = date(2024, 1, 16)
+
+
+@pytest.fixture
+def db(conn, monkeypatch):
+    monkeypatch.delenv("ALERT_WEBHOOK_URL", raising=False)
+    monkeypatch.delenv("DQ_CHECKS_PATH", raising=False)
+    conn.autocommit = True
+    return conn
+
+
+@pytest.fixture
+def store(db, tmp_path):
+    return RawStore(tmp_path, db)
+
+
+def offline(monkeypatch):
+    def no_network(*args, **kwargs):
+        raise AssertionError("network call during replay")
+
+    monkeypatch.setattr(sources, "fetch_weather", no_network)
+    monkeypatch.setattr(sources, "fetch_quakes", no_network)
+
+
+def collection(*features):
+    return json.dumps({"type": "FeatureCollection", "features": list(features)}).encode()
+
+
+def fixture_features():
+    return json.loads(QUAKES)["features"]
+
+
+def epoch_ms(*parts):
+    return int(datetime(*parts, tzinfo=UTC).timestamp() * 1000)
+
+
+def run_log(conn, dag_id):
+    return conn.execute(
+        "select run_id, status, rows_read, rows_written, rows_rejected, rows_collapsed from ops.run_log"
+        " where dag_id = %s order by logged_at, run_id",
+        (dag_id,),
+    ).fetchall()
+
+
+def logged_hashes(conn, table, ds):
+    rows = conn.execute(
+        "select hash from ops.partition_hash where table_name = %s and ds = %s order by logged_at, run_id",
+        (table, ds),
+    ).fetchall()
+    return [h for (h,) in rows]
+
+
+def current_hash(conn, function, ds):
+    return conn.execute(f"select hash from ops.{function}(%s)", (ds,)).fetchone()[0]
+
+
+def core_weather(conn):
+    return conn.execute("select * from core.weather_hourly order by city_id, ts_utc").fetchall()
+
+
+def test_weather_rerun_three_times_gives_one_hash_and_the_same_rows(db, store):
+    store.land("open_meteo", DS, WEATHER)
+    job = WeatherJob(store.root)
+    snapshots = []
+    for n in (1, 2, 3):
+        job.run(db, DS, f"r{n}", 1)
+        snapshots.append(core_weather(db))
+    assert len(snapshots[0]) == 240
+    assert snapshots[0] == snapshots[1] == snapshots[2]
+    hashes = logged_hashes(db, "core.weather_hourly", DS)
+    assert len(hashes) == 3 and len(set(hashes)) == 1
+    assert run_log(db, "weather_hourly") == [(f"r{n}", "published", 240, 240, 0, 0) for n in (1, 2, 3)]
+
+
+def test_audit_failure_keeps_the_published_day_alerts_and_logs(db, store):
+    store.land("open_meteo", DS, WEATHER)
+    job = WeatherJob(store.root)
+    job.run(db, DS, "good", 1)
+    published, published_hash = core_weather(db), current_hash(db, "weather_hourly_hash", DS)
+
+    items = json.loads(WEATHER)
+    items[4]["hourly"] = {key: [] for key in items[4]["hourly"]}
+    db.execute("delete from raw.landed_file")
+    store.land("open_meteo", DS, json.dumps(items).encode())
+    with pytest.raises(AuditFailed):
+        job.run(db, DS, "bad", 1)
+
+    assert core_weather(db) == published
+    assert current_hash(db, "weather_hourly_hash", DS) == published_hash
+    alerts = db.execute("select dag_id, run_id, check_name, violations from ops.alert").fetchall()
+    assert alerts == [("weather_hourly", "bad", "stage.weather_hourly:completeness", 2)]
+    assert run_log(db, "weather_hourly") == [
+        ("good", "published", 240, 240, 0, 0),
+        ("bad", "audit_failed", 216, 0, 216, 0),
+    ]
+    assert logged_hashes(db, "core.weather_hourly", DS) == [published_hash]
+
+
+def test_replay_reads_only_landed_files_and_rebuilds_the_same_hash(db, store, monkeypatch):
+    monkeypatch.setattr(sources, "fetch_weather", lambda ds, cities: WEATHER)
+    monkeypatch.setattr(sources, "fetch_quakes", lambda ds: QUAKES)
+    land_weather(store, DS)
+    land_quakes(store, DS)
+    WeatherJob(store.root).run(db, DS, "original", 1)
+    QuakeJob(store.root).run(db, DS, "original", 1)
+    weather_hash = current_hash(db, "weather_hourly_hash", DS)
+    quake_hash = current_hash(db, "quake_event_hash", DS)
+
+    offline(monkeypatch)
+    land_weather(store, DS)
+    land_quakes(store, DS)
+    db.execute("delete from core.weather_hourly")
+    db.execute("delete from core.quake_event")
+    WeatherJob(store.root).run(db, DS, "replay", 1)
+    QuakeJob(store.root).run(db, DS, "replay", 1)
+
+    assert logged_hashes(db, "core.weather_hourly", DS) == [weather_hash, weather_hash]
+    assert logged_hashes(db, "core.quake_event", DS) == [quake_hash, quake_hash]
+
+
+def test_landing_adopts_an_unregistered_file_instead_of_fetching(db, store, monkeypatch):
+    landed = store.land("open_meteo", DS, WEATHER)
+    db.execute("delete from raw.landed_file")
+    (store.root / "open_meteo" / "2024-01-15.deadbeef.json.gz.tmp").write_bytes(b"half written")
+    offline(monkeypatch)
+    assert land_weather(store, DS) == [landed]
+
+
+def test_quake_refetch_lands_a_second_file_for_the_day(db, store, monkeypatch):
+    revised = fixture_features()
+    revised[0]["properties"]["updated"] += 1000
+    monkeypatch.setattr(sources, "fetch_quakes", lambda ds: collection(*revised))
+    store.land("usgs", DS, QUAKES)
+    assert len(land_quakes(store, DS)) == 1
+    assert len(land_quakes(store, DS, refetch=True)) == 2
+
+
+def land_an_event_moved_to_the_next_day(store):
+    older = fixture_features()[0]
+    newer = copy.deepcopy(older)
+    newer["properties"].update(updated=older["properties"]["updated"] + 1000, mag=3.1)
+    newer["properties"]["time"] = epoch_ms(2024, 1, 16, 0, 30)
+    store.land("usgs", DS, QUAKES)
+    store.land("usgs", NEXT_DS, collection(newer))
+    return older
+
+
+def hash_mismatches(conn):
+    return conn.execute("select count(*) from ops.rerun_hash_mismatch").fetchone()[0]
+
+
+@pytest.mark.parametrize("order", [(NEXT_DS, DS), (DS, NEXT_DS)], ids=["newer_first", "older_first"])
+def test_quake_newer_revision_wins_in_any_order_and_touched_days_are_rehashed(db, store, order):
+    older = land_an_event_moved_to_the_next_day(store)
+    job = QuakeJob(store.root)
+    for n, ds in enumerate(order):
+        job.run(db, ds, f"r{n}", 1)
+
+    event = db.execute(
+        "select ds, updated_ms, magnitude from core.quake_event where event_id = %s", (older["id"],)
+    ).fetchone()
+    assert event == (NEXT_DS, older["properties"]["updated"] + 1000, Decimal("3.100"))
+    counts = db.execute("select ds, count(*) from core.quake_event group by ds order by ds").fetchall()
+    assert counts == [(DS, 65), (NEXT_DS, 1)]
+    for ds in (DS, NEXT_DS):
+        assert logged_hashes(db, "core.quake_event", ds)[-1] == current_hash(db, "quake_event_hash", ds)
+
+
+def test_newer_then_older_revision_and_reruns_log_no_hash_mismatch(db, store):
+    land_an_event_moved_to_the_next_day(store)
+    job = QuakeJob(store.root)
+    for n, ds in enumerate((NEXT_DS, DS, NEXT_DS, DS)):
+        job.run(db, ds, f"r{n}", 1)
+    assert hash_mismatches(db) == 0
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="R16 gap: the quake input digest covers landed files, not applied ones, so loading the older day "
+    "first logs its pre-move hash under the same digest as the later rehash; lead to rule",
+)
+def test_older_revision_loaded_first_logs_no_hash_mismatch(db, store):
+    land_an_event_moved_to_the_next_day(store)
+    job = QuakeJob(store.root)
+    for n, ds in enumerate((DS, NEXT_DS)):
+        job.run(db, ds, f"r{n}", 1)
+    assert hash_mismatches(db) == 0
+
+
+def test_a_second_writer_of_the_same_day_waits_on_the_lock(db, store, warehouse):
+    store.land("open_meteo", DS, WEATHER)
+
+    class Holder(WeatherJob):
+        def publish(self, conn, ds):
+            with psycopg.connect(warehouse, autocommit=True) as other:
+                other.execute("set lock_timeout = '200ms'")
+                with pytest.raises(psycopg.errors.LockNotAvailable):
+                    WeatherJob(self.raw_root).run(other, ds, "intruder", 1)
+            return super().publish(conn, ds)
+
+    Holder(store.root).run(db, DS, "holder", 1)
+    assert run_log(db, "weather_hourly") == [("holder", "published", 240, 240, 0, 0)]
+
+
+def test_quake_run_log_counts_rejects_and_collapsed_duplicates(db, store):
+    features = fixture_features()
+    revised = copy.deepcopy(features[1])
+    revised["properties"]["updated"] += 1
+    no_id = {"type": "Feature", "properties": {"updated": 1}, "geometry": {"coordinates": [1, 2, 3]}}
+    first = store.land("usgs", DS, QUAKES)
+    second = store.land("usgs", DS, collection(features[0], revised, no_id))
+
+    QuakeJob(store.root).run(db, DS, "r1", 1)
+
+    assert run_log(db, "quake_events") == [("r1", "published", 69, 66, 1, 2)]
+    digest = hashlib.sha256("".join(sorted([first.sha256, second.sha256])).encode()).hexdigest()
+    assert db.execute("select input_sha256 from ops.run_log").fetchone() == (digest,)
+    assert db.execute("select count(*) from ops.alert").fetchone() == (0,)
+
+
+def test_an_empty_quake_day_publishes_and_only_raises_a_volume_alert(db, store):
+    empty_ds = date(2024, 1, 20)
+    store.land("usgs", empty_ds, collection())
+    QuakeJob(store.root).run(db, empty_ds, "r1", 1)
+    assert run_log(db, "quake_events") == [("r1", "published", 0, 0, 0, 0)]
+    alerts = db.execute("select check_name, violations from ops.alert").fetchall()
+    assert alerts == [("volume:core.quake_event", 1)]
+
+
+def test_marts_publish_both_tables_from_the_locked_core_day(db, store, warehouse, monkeypatch):
+    def build(ds):
+        with psycopg.connect(warehouse, autocommit=True) as spark:
+            spark.execute(
+                "insert into stage.weather_daily"
+                " select ds, city_id, count(*), min(temperature_2m), max(temperature_2m),"
+                " round(avg(temperature_2m), 2), sum(precipitation), max(wind_speed_10m)"
+                " from core.weather_hourly where ds = %(ds)s group by ds, city_id",
+                {"ds": ds},
+            )
+            spark.execute(
+                "insert into stage.quake_daily"
+                " select ds, count(*), count(*) filter (where status = 'reviewed'), max(magnitude)"
+                " from core.quake_event where ds = %(ds)s group by ds",
+                {"ds": ds},
+            )
+
+    monkeypatch.setitem(sys.modules, "replay.spark_marts", types.SimpleNamespace(build=build))
+    store.land("open_meteo", DS, WEATHER)
+    store.land("usgs", DS, QUAKES)
+    with pytest.raises(RuntimeError, match="not published"):
+        MartJob().run(db, DS, "early", 1)
+    WeatherJob(store.root).run(db, DS, "r1", 1)
+    QuakeJob(store.root).run(db, DS, "r1", 1)
+
+    for n in (1, 2):
+        MartJob().run(db, DS, f"r{n}", 1)
+
+    assert run_log(db, "daily_marts") == [(f"r{n}", "published", 306, 11, 0, 295) for n in (1, 2)]
+    marts = (("mart.weather_daily", "weather_daily_hash"), ("mart.quake_daily", "quake_daily_hash"))
+    for table, function in marts:
+        assert logged_hashes(db, table, DS) == [current_hash(db, function, DS)] * 2
+    assert db.execute("select count(*) from mart.weather_daily").fetchone() == (10,)

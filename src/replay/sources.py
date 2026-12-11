@@ -10,6 +10,7 @@ HEADERS = {"User-Agent": "replay-engine/0.1 (open-source data engineering projec
 HOURLY = "temperature_2m,precipitation,wind_speed_10m,relative_humidity_2m"
 MIN_MAGNITUDE = "2.5"
 ATTEMPTS = 5
+MAX_RETRY_AFTER = 60.0
 TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 backoff = wait_exponential_jitter(initial=1, max=30)
 
@@ -24,7 +25,7 @@ def wait(state):
     delay = backoff(state)
     exc = state.outcome.exception()
     after = exc.response.headers.get("Retry-After", "") if isinstance(exc, httpx.HTTPStatusError) else ""
-    return max(delay, float(after)) if after.isdigit() else delay
+    return max(delay, min(float(after), MAX_RETRY_AFTER)) if after.isdigit() else delay
 
 
 def get(url, params, client, sleep):

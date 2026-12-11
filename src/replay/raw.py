@@ -43,6 +43,13 @@ class RawStore:
         self.conn.commit()
         return landed
 
+    def adopt(self, source, ds):
+        for path in sorted((self.root / source).glob(f"{ds.isoformat()}.*.json.gz")):
+            payload = gzip.decompress(path.read_bytes())
+            if path.name != f"{ds.isoformat()}.{hashlib.sha256(payload).hexdigest()[:8]}.json.gz":
+                raise RawIntegrityError(f"{path}: content does not match its name")
+            self.land(source, ds, payload)
+
     def files(self, source, ds):
         rows = self.conn.execute(
             "select source, ds, sha256, path, bytes_gz from raw.landed_file"
