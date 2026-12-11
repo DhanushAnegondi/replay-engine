@@ -15,8 +15,9 @@ src/replay/                      pipeline core
                WeatherJob, QuakeJob, MartJob(PartitionJob)  only stage()/publish()/lock_keys differ
   plan.py      plan(root_dag, start, end) -> list[BackfillStep]  identity edges: weather/quake -> daily_marts
 src/obskit/                      observability library (importable anywhere, no Airflow import at module top)
-  Monitor(conn, source, ds, sinks).missing_values(table, columns, where) / completeness(table, expected, where)
-     / freshness(table, ts_column, max_lag, as_of) -> CheckResult ; Monitor.report(*results) alerts on failures
+  Monitor(conn, source, ds, run_id, sinks).missing_values(table, columns, where) / completeness(table, expected_rows, where)
+     / volume(table, low, high, where) / freshness(table, ts_column, max_lag, as_of) -> CheckResult
+  Monitor.report(*results) sends one Alert per failure; sinks_from_env(conn=None) -> [LogSink, TableSink?, WebhookSink?]
   sinks: LogSink, TableSink (ops.alert), WebhookSink(url) ; sinks_from_env()
   airflow_callbacks.task_failure_alert(context)   on_failure_callback for every DAG
 src/dqkit/                       data-quality runner

@@ -3,3 +3,12 @@
 - M0.2 design (data-architect, Opus) and M0.3 runtime (data-engineer, Sonnet) running.
 - M0.2 design returned (docs/design.md, sql/ddl.sql; DDL loads on pg17). Lead accepted per-day publish as a
   documented deviation. Review round running: data-reviewer on Sol, second opinion on Neon. L-001 logged.
+- BLOCKED (user action): GitHub App token cannot create repos (403 "Resource not accessible by integration", same as
+  lakehouse E-005). Remote origin set; push main once the user creates DhanushAnegondi/replay-engine and grants access.
+- Private spec docs/spec/de-04.json removed from unpushed history (filter-branch) and gitignored.
+- M1 done (config/db/migrate, obskit, dqkit, sources/raw/parse, jobs.py). R17: quake digest over ops.applied_file.
+- M2.2 Spark marts done (9.5 s cold/day). M2.4 CI done (actionlint clean). Running: jobs R17 fix, M2.1 DAGs+planner (Opus), M4.1 figures.
+- R17 runbook note: a replay from empty core must also truncate ops.applied_file (else digest names files core lacks).
+- M2 done: DAGs + planner (12749af), Spark marts, CI. Migrations now a compose deploy step (0adecd1). M2.3 folded into
+  M1.1b tests + M3.1 drills (deviation, see handoffs/M2.md). M4.1 figures returned to docs/figures (lead review pending).
+- Next: M3.1 backfill 2024-01-01..03-31 (91 days, 21,840 weather rows), 3 reruns + 1 replay, scheduler-kill drill.
