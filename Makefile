@@ -1,5 +1,7 @@
 .PHONY: up down logs check test-int
 
+-include .env
+
 .env:
 	cp .env.example .env
 	echo "AIRFLOW_UID=$$(id -u)" >> .env
@@ -19,4 +21,4 @@ check:
 	uv run pytest tests/unit -q
 
 test-int:
-	WAREHOUSE_DSN=$${WAREHOUSE_DSN:-postgresql://warehouse:warehouse@localhost:5433/warehouse} uv run pytest tests/integration -q
+	TEST_ADMIN_DSN=postgresql://postgres:$(POSTGRES_PASSWORD)@localhost:5433/postgres uv run pytest tests/integration -q

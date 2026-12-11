@@ -215,7 +215,9 @@ def test_quake_valid_row_counts_each_bad_row_once(conn):
     insert_quake(conn, "no_type", mag_type=None)
     insert_quake(conn, "no_depth", depth=None)
     insert_quake(conn, "no_origin", origin=None)
-    assert counts(conn, "stage.quake_event") == {"valid_row": 7}
+    insert_quake(conn, "lat_out", latitude="90.5")
+    insert_quake(conn, "lon_out", longitude="-180.5")
+    assert counts(conn, "stage.quake_event") == {"valid_row": 9}
 
 
 def test_weather_daily_reconcile_passes_when_mart_matches_core(conn):

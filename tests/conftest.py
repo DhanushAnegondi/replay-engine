@@ -6,19 +6,21 @@ import pytest
 from replay.migrate import MIGRATIONS_DIR, apply
 
 ADMIN_DSN = os.environ.get("TEST_ADMIN_DSN", "postgresql://postgres:postgres@localhost:5433/postgres")
-TEST_DB = "warehouse_test"
+TEST_DB = f"warehouse_test_{os.getpid()}"
 KEEP = {"core.city", "ops.schema_migration"}
 
 
 @pytest.fixture(scope="session")
-def warehouse() -> str:
+def warehouse():
     with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
         admin.execute(f"drop database if exists {TEST_DB} with (force)")
         admin.execute(f"create database {TEST_DB}")
     dsn = ADMIN_DSN.rsplit("/", 1)[0] + f"/{TEST_DB}"
     with psycopg.connect(dsn) as conn:
         apply(conn, MIGRATIONS_DIR)
-    return dsn
+    yield dsn
+    with psycopg.connect(ADMIN_DSN, autocommit=True) as admin:
+        admin.execute(f"drop database if exists {TEST_DB} with (force)")
 
 
 @pytest.fixture
