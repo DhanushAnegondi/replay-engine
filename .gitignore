@@ -1,0 +1,19 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.env
+data/
+logs/
+airflow-logs/
+ledger/trace.jsonl
+results/screens/
+node_modules/
+# third-party skills/agents are copied in by scripts/setup_agents.sh, provenance in .claude/SOURCES.md
+.claude/skills/
+.claude/agents/uni-*/
+
+# local tools
+tools/browser/node_modules/
+.agents/
