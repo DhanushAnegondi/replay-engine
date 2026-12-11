@@ -3,6 +3,7 @@
 Never blocks and never fails the session: any error is swallowed after a best-effort note to stderr.
 The tracer agent reads this file to audit which agent used which skill, tool and model.
 """
+
 import json
 import sys
 from datetime import datetime, timezone
