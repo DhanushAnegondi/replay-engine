@@ -57,6 +57,10 @@ services:
       _AIRFLOW_WWW_USER_USERNAME: ${_AIRFLOW_WWW_USER_USERNAME:-airflow}
       _AIRFLOW_WWW_USER_PASSWORD: ${_AIRFLOW_WWW_USER_PASSWORD:-airflow}
 
+  warehouse-migrate:
+    <<: *airflow-common
+    command: python -m replay.migrate
+
   airflow-apiserver:
     <<: *airflow-common
     command: api-server
@@ -72,6 +76,8 @@ services:
       <<: *airflow-common-depends-on
       airflow-init:
         condition: service_completed_successfully
+      warehouse-migrate:
+        condition: service_completed_successfully
 
   airflow-scheduler:
     <<: *airflow-common
@@ -86,6 +92,8 @@ services:
       <<: *airflow-common-depends-on
       airflow-init:
         condition: service_completed_successfully
+      warehouse-migrate:
+        condition: service_completed_successfully
 
   airflow-dag-processor:
     <<: *airflow-common
@@ -99,6 +107,8 @@ services:
     depends_on:
       <<: *airflow-common-depends-on
       airflow-init:
+        condition: service_completed_successfully
+      warehouse-migrate:
         condition: service_completed_successfully
 
 volumes:
