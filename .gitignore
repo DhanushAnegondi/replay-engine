@@ -20,3 +20,6 @@ tools/browser/node_modules/
 
 # private source spec (from a private artifact), kept local
 docs/spec/de-04.json
+
+# reference images from a third-party article: local only
+docs/style/ref/
