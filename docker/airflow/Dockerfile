@@ -13,4 +13,4 @@ RUN apt-get update \
  && echo "${PG_JDBC_SHA256}  /opt/spark-jars/postgresql.jar" | sha256sum -c -
 
 USER airflow
-RUN pip install --no-cache-dir pyspark==4.3.0
+RUN pip install --no-cache-dir pyspark==4.3.0 pytest

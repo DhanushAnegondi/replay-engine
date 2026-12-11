@@ -1,4 +1,4 @@
-.PHONY: up down logs check test-int
+.PHONY: up down logs check test-int test-spark
 
 -include .env
 
@@ -22,3 +22,6 @@ check:
 
 test-int:
 	TEST_ADMIN_DSN=postgresql://postgres:$(POSTGRES_PASSWORD)@localhost:5433/postgres uv run pytest tests/integration -q
+
+test-spark:
+	docker compose exec -T airflow-scheduler python -m pytest /opt/airflow/tests/spark -q
