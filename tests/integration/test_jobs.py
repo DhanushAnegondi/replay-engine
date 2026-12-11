@@ -1,4 +1,5 @@
 import copy
+import gzip
 import hashlib
 import json
 import sys
@@ -12,7 +13,7 @@ import pytest
 
 from replay import sources
 from replay.jobs import AuditFailed, MartJob, QuakeJob, WeatherJob, land_quakes, land_weather
-from replay.raw import RawStore
+from replay.raw import RawIntegrityError, RawStore
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 WEATHER = (FIXTURES / "open_meteo_2024-01-15.json").read_bytes()
@@ -116,6 +117,17 @@ def test_audit_failure_keeps_the_published_day_alerts_and_logs(db, store):
     assert logged_hashes(db, "core.weather_hourly", DS) == [published_hash]
 
 
+def test_a_corrupt_raw_file_logs_a_failed_run_alerts_and_reraises(db, store):
+    landed = store.land("open_meteo", DS, WEATHER)
+    (store.root / landed.path).write_bytes(gzip.compress(b"[]", mtime=0))
+    with pytest.raises(RawIntegrityError):
+        WeatherJob(store.root).run(db, DS, "bad", 1)
+    assert core_weather(db) == []
+    assert run_log(db, "weather_hourly") == [("bad", "failed", 0, 0, 0, 0)]
+    alerts = db.execute("select dag_id, run_id, check_name, violations from ops.alert").fetchall()
+    assert alerts == [("weather_hourly", "bad", "run_failed", 1)]
+
+
 def test_replay_reads_only_landed_files_and_rebuilds_the_same_hash(db, store, monkeypatch):
     monkeypatch.setattr(sources, "fetch_weather", lambda ds, cities: WEATHER)
     monkeypatch.setattr(sources, "fetch_quakes", lambda ds: QUAKES)
@@ -194,15 +206,13 @@ def test_newer_then_older_revision_and_reruns_log_no_hash_mismatch(db, store):
     assert hash_mismatches(db) == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="R16 gap: the quake input digest covers landed files, not applied ones, so loading the older day "
-    "first logs its pre-move hash under the same digest as the later rehash; lead to rule",
-)
-def test_older_revision_loaded_first_logs_no_hash_mismatch(db, store):
+def test_older_day_loaded_first_then_reruns_log_no_hash_mismatch(db, store):
     land_an_event_moved_to_the_next_day(store)
     job = QuakeJob(store.root)
     for n, ds in enumerate((DS, NEXT_DS)):
+        job.run(db, ds, f"r{n}", 1)
+    assert hash_mismatches(db) == 0
+    for n, ds in enumerate((DS, NEXT_DS), start=2):
         job.run(db, ds, f"r{n}", 1)
     assert hash_mismatches(db) == 0
 
@@ -211,15 +221,18 @@ def test_a_second_writer_of_the_same_day_waits_on_the_lock(db, store, warehouse)
     store.land("open_meteo", DS, WEATHER)
 
     class Holder(WeatherJob):
-        def publish(self, conn, ds):
+        def publish(self, conn, ds, staged):
             with psycopg.connect(warehouse, autocommit=True) as other:
                 other.execute("set lock_timeout = '200ms'")
                 with pytest.raises(psycopg.errors.LockNotAvailable):
                     WeatherJob(self.raw_root).run(other, ds, "intruder", 1)
-            return super().publish(conn, ds)
+            return super().publish(conn, ds, staged)
 
     Holder(store.root).run(db, DS, "holder", 1)
-    assert run_log(db, "weather_hourly") == [("holder", "published", 240, 240, 0, 0)]
+    assert sorted(run_log(db, "weather_hourly")) == [
+        ("holder", "published", 240, 240, 0, 0),
+        ("intruder", "failed", 0, 0, 0, 0),
+    ]
 
 
 def test_quake_run_log_counts_rejects_and_collapsed_duplicates(db, store):
@@ -275,7 +288,9 @@ def test_marts_publish_both_tables_from_the_locked_core_day(db, store, warehouse
     for n in (1, 2):
         MartJob().run(db, DS, f"r{n}", 1)
 
-    assert run_log(db, "daily_marts") == [(f"r{n}", "published", 306, 11, 0, 295) for n in (1, 2)]
+    assert run_log(db, "daily_marts") == [("early", "failed", 0, 0, 0, 0)] + [
+        (f"r{n}", "published", 306, 11, 0, 295) for n in (1, 2)
+    ]
     marts = (("mart.weather_daily", "weather_daily_hash"), ("mart.quake_daily", "quake_daily_hash"))
     for table, function in marts:
         assert logged_hashes(db, table, DS) == [current_hash(db, function, DS)] * 2

@@ -1,7 +1,7 @@
 import hashlib
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 
@@ -104,7 +104,8 @@ class Staged:
     rows_read: int
     rows_written: int
     rows_rejected: int
-    input_sha256: str
+    input_sha256: str | None
+    files: tuple[str, ...] = ()
 
     @property
     def rows_collapsed(self) -> int:
@@ -181,29 +182,49 @@ class PartitionJob:
     def stage(self, conn: psycopg.Connection, ds: date) -> Staged:
         raise NotImplementedError
 
-    def publish(self, conn: psycopg.Connection, ds: date) -> list[tuple[str, date]]:
+    def publish(
+        self, conn: psycopg.Connection, ds: date, staged: Staged
+    ) -> tuple[list[tuple[str, date]], str]:
         raise NotImplementedError
 
     def run(self, conn: psycopg.Connection, ds: date, run_id: str, try_number: int) -> RunResult:
         if not conn.autocommit:
             raise ValueError("run needs a dedicated autocommit connection so each step commits on its own")
-        with advisory_locks(conn, *self.lock_keys(ds)):
-            with conn.transaction():
-                staged = self.stage(conn, ds)
-            violations = [(table, v) for table in self.audited for v in run_checks(conn, table, ds)]
-            if violations:
-                self._reject(conn, ds, run_id, try_number, staged, violations)
-            with conn.transaction():
-                hashes = {
-                    (table, day): self._log_hash(conn, table, day, run_id, try_number, staged.input_sha256)
-                    for table, day in self.publish(conn, ds)
-                }
-                self._log_run(conn, ds, run_id, try_number, "published", staged)
+        staged = Staged(0, 0, 0, None)
+        try:
+            with advisory_locks(conn, *self.lock_keys(ds)):
+                with conn.transaction():
+                    staged = self.stage(conn, ds)
+                violations = [(table, v) for table in self.audited for v in run_checks(conn, table, ds)]
+                if violations:
+                    self._reject(conn, ds, run_id, try_number, staged, violations)
+                with conn.transaction():
+                    partitions, input_sha256 = self.publish(conn, ds, staged)
+                    staged = replace(staged, input_sha256=input_sha256)
+                    hashes = {
+                        (table, day): self._log_hash(conn, table, day, run_id, try_number, input_sha256)
+                        for table, day in partitions
+                    }
+                    self._log_run(conn, ds, run_id, try_number, "published", staged)
+        except AuditFailed:
+            raise
+        except Exception as exc:
+            self._alert(
+                conn, ds, run_id, CheckResult("run_failed", False, None, 0, f"{type(exc).__name__}: {exc}")
+            )
+            self._log_run(conn, ds, run_id, try_number, "failed", staged)
+            raise
         return RunResult(staged, hashes)
 
+    def _alert(self, conn, ds, run_id, *results: CheckResult) -> None:
+        Monitor(conn, self.dag_id, ds, run_id, sinks_from_env(conn)).report(*results)
+
     def _reject(self, conn, ds, run_id, try_number, staged: Staged, violations: list[tuple[str, Violation]]):
-        Monitor(conn, self.dag_id, ds, run_id, sinks_from_env(conn)).report(
-            *(CheckResult(f"{table}:{v.check}", False, v.rows, 0, repr(v.sample)) for table, v in violations)
+        self._alert(
+            conn,
+            ds,
+            run_id,
+            *(CheckResult(f"{table}:{v.check}", False, v.rows, 0, repr(v.sample)) for table, v in violations),
         )
         everything_rejected = Staged(staged.rows_read, 0, staged.rows_read, staged.input_sha256)
         self._log_run(conn, ds, run_id, try_number, "audit_failed", everything_rejected)
@@ -259,9 +280,9 @@ class WeatherJob(PartitionJob):
         _stage_rows(conn, "weather_hourly", WEATHER_COLUMNS, ds, rows)
         return Staged(len(rows) + rejected, len(rows), rejected, files[0].sha256)
 
-    def publish(self, conn, ds):
+    def publish(self, conn, ds, staged):
         _replace_day(conn, "core.weather_hourly", WEATHER_COLUMNS, ds)
-        return [("core.weather_hourly", ds)]
+        return [("core.weather_hourly", ds)], staged.input_sha256
 
 
 class QuakeJob(PartitionJob):
@@ -285,14 +306,21 @@ class QuakeJob(PartitionJob):
             rejected += bad
             _stage_rows(conn, "quake_event", QUAKE_COLUMNS, ds, rows)
         (written,) = conn.execute(f"select count(*) from ({LATEST_QUAKES}) s", {"ds": ds}).fetchone()
-        landed = conn.execute("select sha256 from raw.landed_file where source = 'usgs'")
-        every_file = [sha for (sha,) in landed]
-        return Staged(read, written, rejected, input_digest(every_file))
+        shas = tuple(landed.sha256 for landed in files)
+        return Staged(read, written, rejected, input_digest(list(shas)), shas)
 
-    def publish(self, conn, ds):
+    def publish(self, conn, ds, staged):
         days_left = [day for (day,) in conn.execute(QUAKE_DAYS_LEFT, {"ds": ds})]
         conn.execute(QUAKE_MERGE, {"ds": ds})
-        return [("core.quake_event", day) for day in sorted({ds, *days_left})]
+        with conn.cursor() as cur:
+            cur.executemany(
+                "insert into ops.applied_file (source, sha256) values ('usgs', %s) on conflict do nothing",
+                [(sha,) for sha in staged.files],
+            )
+        applied = [
+            sha for (sha,) in conn.execute("select sha256 from ops.applied_file where source = 'usgs'")
+        ]
+        return [("core.quake_event", day) for day in sorted({ds, *days_left})], input_digest(applied)
 
     def run(self, conn, ds, run_id, try_number):
         result = super().run(conn, ds, run_id, try_number)
@@ -324,7 +352,7 @@ class MartJob(PartitionJob):
         read, written, weather_hash, quake_hash = conn.execute(MART_INPUTS, {"ds": ds}).fetchone()
         return Staged(read, written, 0, input_digest([weather_hash, quake_hash]))
 
-    def publish(self, conn, ds):
+    def publish(self, conn, ds, staged):
         _replace_day(conn, "mart.weather_daily", WEATHER_DAILY_COLUMNS, ds)
         _replace_day(conn, "mart.quake_daily", QUAKE_DAILY_COLUMNS, ds)
-        return [("mart.weather_daily", ds), ("mart.quake_daily", ds)]
+        return [("mart.weather_daily", ds), ("mart.quake_daily", ds)], staged.input_sha256
