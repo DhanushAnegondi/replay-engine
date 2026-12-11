@@ -17,3 +17,6 @@ node_modules/
 # local tools
 tools/browser/node_modules/
 .agents/
+
+# private source spec (from a private artifact), kept local
+docs/spec/de-04.json
