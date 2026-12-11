@@ -58,34 +58,34 @@ create table core.weather_hourly (
 create index core_weather_hourly_ds on core.weather_hourly (ds);
 
 create table stage.quake_event (
-    ds            date      not null,
-    event_id      text,
-    updated_ms    bigint,
+    ds            date          not null,
+    event_id      text          not null,
+    updated_ms    bigint        not null,
     origin_ts_utc timestamp,
-    magnitude     numeric,
+    magnitude     numeric(5,3),
     mag_type      text,
     place         text,
-    latitude      numeric,
-    longitude     numeric,
-    depth_km      numeric,
+    latitude      numeric(10,7),
+    longitude     numeric(10,7),
+    depth_km      numeric(8,3),
     status        text,
-    row_sha256    bytea
+    row_sha256    bytea         not null
 );
 create index stage_quake_event_ds on stage.quake_event (ds);
 
 create table core.quake_event (
-    event_id      text      primary key,
-    updated_ms    bigint    not null,
-    origin_ts_utc timestamp not null,
-    ds            date      generated always as (origin_ts_utc::date) stored,
-    magnitude     numeric   not null check (magnitude between -2 and 10),
-    mag_type      text      not null,
+    event_id      text          primary key,
+    updated_ms    bigint        not null,
+    origin_ts_utc timestamp     not null,
+    ds            date          generated always as (origin_ts_utc::date) stored,
+    magnitude     numeric(5,3)  not null check (magnitude between -2 and 10),
+    mag_type      text          not null,
     place         text,
-    latitude      numeric   not null check (latitude between -90 and 90),
-    longitude     numeric   not null check (longitude between -180 and 180),
-    depth_km      numeric   not null,
-    status        text      not null check (status in ('automatic', 'reviewed')),
-    row_sha256    bytea     not null
+    latitude      numeric(10,7) not null check (latitude between -90 and 90),
+    longitude     numeric(10,7) not null check (longitude between -180 and 180),
+    depth_km      numeric(8,3)  not null,
+    status        text          not null check (status in ('automatic', 'reviewed')),
+    row_sha256    bytea         not null
 );
 create index core_quake_event_ds on core.quake_event (ds);
 
@@ -117,14 +117,14 @@ create table stage.quake_daily (
     ds              date not null,
     events          integer,
     reviewed_events integer,
-    max_magnitude   numeric
+    max_magnitude   numeric(5,3)
 );
 
 create table mart.quake_daily (
     ds              date    primary key,
     events          integer not null check (events > 0),
     reviewed_events integer not null check (reviewed_events between 0 and events),
-    max_magnitude   numeric not null
+    max_magnitude   numeric(5,3) not null
 );
 
 create table ops.run_log (
@@ -136,10 +136,11 @@ create table ops.run_log (
     rows_read     integer     not null check (rows_read >= 0),
     rows_written  integer     not null check (rows_written >= 0),
     rows_rejected integer     not null check (rows_rejected >= 0),
+    rows_collapsed integer    not null check (rows_collapsed >= 0),
     input_sha256  char(64),
     logged_at     timestamptz not null default now(),
     primary key (dag_id, ds, run_id, try_number),
-    check (rows_read = rows_written + rows_rejected)
+    check (rows_read = rows_written + rows_rejected + rows_collapsed)
 );
 
 create table ops.partition_hash (
@@ -170,3 +171,62 @@ select table_name, ds, input_sha256, count(distinct hash) as distinct_hashes
 from ops.partition_hash
 group by table_name, ds, input_sha256
 having count(distinct hash) > 1;
+
+create function ops.quake_row_text(
+    event_id text, updated_ms bigint, origin_ts_utc timestamp, magnitude numeric, mag_type text,
+    place text, latitude numeric, longitude numeric, depth_km numeric, status text
+) returns text
+language sql stable
+return concat_ws('|', quote_nullable(event_id), updated_ms, to_char(origin_ts_utc, 'YYYY-MM-DD"T"HH24:MI:SS.US'),
+    magnitude, quote_nullable(mag_type), quote_nullable(place), latitude, longitude, depth_km, quote_nullable(status));
+
+create function ops.weather_hourly_hash(p_ds date)
+returns table (row_count bigint, hash text)
+language sql stable
+begin atomic
+    select count(*),
+           encode(sha256(convert_to(coalesce(string_agg(
+               concat_ws('|', city_id, to_char(ts_utc, 'YYYY-MM-DD"T"HH24:MI:SS'),
+                         temperature_2m, precipitation, wind_speed_10m, relative_humidity_2m),
+               E'\n' order by city_id, ts_utc), ''), 'UTF8')), 'hex')
+    from core.weather_hourly
+    where ds = p_ds;
+end;
+
+create function ops.quake_event_hash(p_ds date)
+returns table (row_count bigint, hash text)
+language sql stable
+begin atomic
+    select count(*),
+           encode(sha256(convert_to(coalesce(string_agg(
+               ops.quake_row_text(event_id, updated_ms, origin_ts_utc, magnitude, mag_type,
+                                  place, latitude, longitude, depth_km, status),
+               E'\n' order by event_id collate "C"), ''), 'UTF8')), 'hex')
+    from core.quake_event
+    where ds = p_ds;
+end;
+
+create function ops.weather_daily_hash(p_ds date)
+returns table (row_count bigint, hash text)
+language sql stable
+begin atomic
+    select count(*),
+           encode(sha256(convert_to(coalesce(string_agg(
+               concat_ws('|', to_char(ds, 'YYYY-MM-DD'), city_id, hours, temp_min, temp_max,
+                         temp_mean, precip_sum, wind_max),
+               E'\n' order by city_id), ''), 'UTF8')), 'hex')
+    from mart.weather_daily
+    where ds = p_ds;
+end;
+
+create function ops.quake_daily_hash(p_ds date)
+returns table (row_count bigint, hash text)
+language sql stable
+begin atomic
+    select count(*),
+           encode(sha256(convert_to(coalesce(string_agg(
+               concat_ws('|', to_char(ds, 'YYYY-MM-DD'), events, reviewed_events, max_magnitude),
+               E'\n' order by ds), ''), 'UTF8')), 'hex')
+    from mart.quake_daily
+    where ds = p_ds;
+end;
