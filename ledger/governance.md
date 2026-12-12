@@ -56,3 +56,12 @@
   Spark reads core, CI pytest uses its own postgres service; fig-4 source line + post-9cb774d upstream gate.
 - Style fixes: stack text >= 13 px, fig-1 black arrows (style spec), check chips >= 17 px, fig-4 bar moire, purple pill
   2px black border, red dashed #7a1f1f, sentence-case captions.
+
+## README fact-check M4.2 (2026-12-12) - lead rulings
+- fact-checker (Neon): FIX, 11 findings. Claude workflow wf_e7e0c844-04e (6 finders, 2 skeptics each, 105 agents):
+  49 findings, 32 confirmed by both skeptics, 7 split, 10 refuted -> 26 deduplicated fixes, 5 dropped with reasons.
+- Applied: all 26 workflow fixes (exact-match, 0 misses) + Neon-only: fig-5 alt text per table, Open-Meteo pricing
+  citation, CI suites line, M4.1 commit list. CI gap fixed in code, not prose: a149df3 adds `make test-dags` to CI.
+- design.md lacked R17 (README had to call it stale): R17 paragraph added to design.md.
+- Edited hunks re-verified by workflow wf_d7acbc48-cf3 (reproduce + refute per hunk) before commit.
+- Re-verify wf_d7acbc48-cf3 (55 agents): 15 residual errors in the new text, all applied (exact-match); mart timing now cites committed evidence 08-mart-task-durations.md. Lead final: links 0 missing; unit 78, integration 82, dags 11, spark 3; ruff, actionlint clean.

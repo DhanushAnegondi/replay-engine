@@ -238,6 +238,12 @@ touched days), so `quake_event` rows in `ops.partition_hash` record `input_sha25
 ALL landed USGS files. A replay of the same file set then never logs a mismatch; a real revision changes the input.
 
 
+Ruling R17 (lead, superseding the digest part of R16 and the quake digest in the load table, R5): the quake input digest covers the files actually applied to
+core, not every landed file. Each quake publish records its merged files in `ops.applied_file` (migration 002) and
+the digest is sha256 over the sorted shas there. Newer-wins MERGE is commutative and idempotent, so core depends
+only on that set, and loading an older day first no longer logs a hash under a digest that names unapplied files.
+A replay from an empty core must truncate `ops.applied_file` too (runbook). Commit `464e3c1`.
+
 Ruling R18 (lead): a weather day landed while ERA5 still had nulls is recovered by an explicit refetch
 (`land_weather(..., refetch=True)`, DAG param `refetch`, `backfill.py --refetch`). Raw stays append-only and
 content-addressed: every version is kept. Load reads the most recently landed weather file of the day
