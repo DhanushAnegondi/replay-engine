@@ -215,3 +215,13 @@ One change to close C3: a code-reviewer (not the builder) re-reviews 308bf2f + 1
 agent-contract loaded by Skill call, and the verdict with its skills-loaded line is appended to m5-code.md.
 
 Evidence command: `uv run pytest tests/unit -q` -> 90 passed; `make test-dags` -> 15 passed.
+
+## Lead response to the M5 conditions check (2026-12-12)
+- C3: T10 re-reviewed by a code-reviewer (Fable) with all three skills present: verification-gate by Skill call,
+  agent-contract and ponytail-review preloaded as command blocks that the Skill tool will not load twice. PASS,
+  mutation killed (ledger/reviews/m5-code.md). Ruling: a skill injected as a loaded command block counts as loaded
+  when the handoff names it; L-019 is amended to say so, because the harness, not the agent, decides that path.
+- R23 wording: the ValueError carries the reject count; the feature id is in parse.py's warning (None when the
+  feature has no id). "rejected id in the task log" above means that warning line.
+- Fact-check of the post-9a68bc7 docs (11 errors) fixed in 011b163: links 195/0 missing, test anchors 16/0 bad,
+  number-trace 132 rows/0 failures at b702817.

@@ -194,3 +194,11 @@ Outcome: tests F2 fixed in 4b3b6bd (mutation red 4 tests). Code F1 ruled R23 by 
 - trigger_rule removal safe: land never skips; default all_success leaves load upstream_failed after a failed land.
 - Later: README:71 and :98 still describe skipped land (demo predates R22); R23 text says "rejected id in the task log" but the id is in parse.py:140's warning (None for a feature with no id), the ValueError carries the count.
 - Commands (exit 0): unit 90, test_jobs 28, test-dags 15, ruff check, ruff format --check.
+
+## T10 re-review for governor C3 (code-reviewer on Fable, Agent a6528fdb1b948a8cf): PASS
+Skills: `verification-gate` by Skill call; `agent-contract` and `ponytail-review` were already loaded as command blocks
+in the brief, and the Skill tool refuses a second load of a loaded skill.
+- jobs.py:172-179 raises before store.land on any rejected feature; R19 guard kept (jobs.py:340); `_refuse_rejects` is the only new code.
+- dags/*:37 dropping none_failed is safe; nothing raises a skip.
+- Later: governance R23 says "rejected id" in the task log, design says count (the error carries the count; the id is in parse.py's warning, None without an id). No test for refetch-returns-bad-body over a good file (same check line, low risk). test_dag_integrity.py:52 asserts the Airflow default.
+- Checks (exit 0): unit 90; test_jobs 28; test-dags 15; ruff check. Mutation on a scratch copy (_refuse_rejects -> parse_quakes): 1 failed (the T10 test), 27 passed.
