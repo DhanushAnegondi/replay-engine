@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rerun, then replay, three days of weather_hourly</title><style>
+:root { --bg:#fff; --fg:#1b1f24; --muted:#57606a; --line:#d0d7de; --card:#f6f8fa; --accent:#0969da;
+  --on:#ddf4ff; --on-line:#0969da; }
+@media (prefers-color-scheme: dark) { :root { --bg:#0d1117; --fg:#e6edf3; --muted:#9198a1;
+  --line:#30363d; --card:#161b22; --accent:#58a6ff; --on:#10284a; --on-line:#58a6ff; } }
+:root[data-theme="dark"] { --bg:#0d1117; --fg:#e6edf3; --muted:#9198a1;
+  --line:#30363d; --card:#161b22; --accent:#58a6ff; --on:#10284a; --on-line:#58a6ff; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg);
+  font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif; }
+main { max-width:60rem; margin:0 auto; padding:1.25rem 1rem 3rem; }
+h1 { font-size:1.4rem; margin:0 0 .25rem; }
+.intro { color:var(--muted); margin:0 0 1rem; }
+#flow { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; margin:1rem 0; }
+.node { border:2px solid var(--line); border-radius:8px; padding:.35rem .75rem;
+  background:var(--card);
+  color:var(--muted); transition:background .15s,border-color .15s; }
+.node.on { background:var(--on); border-color:var(--on-line); color:var(--fg); font-weight:600; }
+.arrow { color:var(--muted); }
+#stage { background:var(--card); border:1px solid var(--line); border-radius:8px;
+  padding:1rem 1.25rem; }
+#step-title { margin:0 0 .25rem; font-size:1.15rem; }
+#text { margin:0 0 .75rem; }
+pre { font:13px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace; background:var(--bg);
+  border:1px solid var(--line); border-radius:6px; padding:.6rem .75rem; margin:.5rem 0;
+  white-space:pre-wrap; overflow-wrap:anywhere; }
+#panels { display:grid; grid-template-columns:repeat(auto-fit,minmax(15rem,1fr)); gap:.6rem;
+  margin-top:.75rem; }
+.panel { background:var(--bg); border:1px solid var(--line); border-radius:6px;
+  padding:.5rem .7rem; }
+.panel b { display:block; color:var(--muted); font-size:12px; text-transform:uppercase;
+  letter-spacing:.04em; }
+.panel span { font:13px ui-monospace,Consolas,monospace; overflow-wrap:anywhere; }
+#controls { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; margin-top:1rem; }
+button { font:inherit; color:var(--fg); background:var(--card); border:1px solid var(--line);
+  border-radius:6px; padding:.3rem .9rem; cursor:pointer; }
+button:hover { border-color:var(--accent); }
+button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+#counter { color:var(--muted); margin-left:auto; font-variant-numeric:tabular-nums; }
+</style></head><body><main><h1>Rerun, then replay, three days of weather_hourly</h1><p class="intro">Real run of scripts/demo.sh on 2026-12-12 against the local stack (Airflow 3.4.1, Postgres 17.12). Days 2024-02-10..2024-02-12. Every value below is from docs/demo/transcript.md. The stage and audit steps are from the design (docs/design.md); the transcript shows only their outcome, 3 success, 0 failed.</p><div id="flow"></div><div id="stage"><h2 id="step-title"></h2><p id="text"></p><pre id="code"></pre><div id="panels"></div><div id="controls"><button id="back">Back</button><button id="next">Next</button><button id="play">Play</button><button id="reset">Reset</button><span id="counter"></span></div></div></main><script type="application/json" id="spec">{"nodes": [{"id": "land", "label": "land"}, {"id": "stage", "label": "stage"}, {"id": "audit", "label": "audit"}, {"id": "publish", "label": "publish"}, {"id": "hashes", "label": "hashes"}], "title": "Rerun, then replay, three days of weather_hourly", "intro": "Real run of scripts/demo.sh on 2026-12-12 against the local stack (Airflow 3.4.1, Postgres 17.12). Days 2024-02-10..2024-02-12. Every value below is from docs/demo/transcript.md. The stage and audit steps are from the design (docs/design.md); the transcript shows only their outcome, 3 success, 0 failed.", "steps": [{"title": "Before: Q1 2024 is already published", "text": "Four snapshot hashes over 2024-01-01..2024-03-31, from docs/evidence/M3.1/snapshot.sql. Each of the three days has been published several times with one distinct hash.", "highlight": "hashes", "code": "core.weather_hourly | 91 | 21840 | d747c0ff284fdc757bc279110f9746c14881e8792542ca73d9121a48cdb63304\nrerun_hash_mismatch = 0", "panels": [{"label": "passes on 2024-02-10 / 11 / 12", "text": "9 / 8 / 8"}, {"label": "distinct hashes per day", "text": "1 / 1 / 1"}, {"label": "raw.landed_file rows", "text": "186"}]}, {"title": "Rerun: land finds the file it already has", "text": "Same dates, --reprocess completed. The land task finds the content-addressed raw file for each day, so no new file is registered.", "highlight": "land", "code": "uv run python scripts/backfill.py --dag weather_hourly --from 2024-02-10 --to 2024-02-12 --reprocess completed", "panels": [{"label": "raw.landed_file rows after the rerun", "text": "186 (unchanged)"}]}, {"title": "Stage: parse the landed file for the day", "text": "load clears stage.weather_hourly for the ds and inserts the parsed rows, under the advisory lock for the day (design.md, write paths).", "highlight": "stage", "code": "weather_hourly 2024-02-10..2024-02-12: 3 success, 0 failed []", "panels": [{"label": "rows per day", "text": "240 (10 cities x 24 h)"}]}, {"title": "Audit: four checks gate the publish", "text": "completeness, key_unique, not_null and range return violating rows. None came back: a failing audit would end the run as audit_failed and leave core unchanged.", "highlight": "audit", "code": "daily_marts 2024-02-10..2024-02-12: 3 success, 0 failed []", "panels": [{"label": "runs failed", "text": "0 of 3 (weather), 0 of 3 (marts)"}]}, {"title": "Publish: one transaction per day", "text": "Delete and insert of the day, one ops.partition_hash row and one ops.run_log row commit together. Each rerun adds one pass per day.", "highlight": "publish", "code": "2024-02-10 | 10 | 1\n2024-02-11 |  9 | 1\n2024-02-12 |  9 | 1", "panels": [{"label": "passes after rerun", "text": "10 / 9 / 9"}, {"label": "distinct hashes", "text": "1 / 1 / 1"}]}, {"title": "Replay: land is skipped, load reads the raw files", "text": "Same days with --replay. Airflow records the land task of every replay run as skipped. Zero API calls is inferred from skipped land and no new raw file, not measured on the network.", "highlight": "land", "code": "uv run python scripts/backfill.py --dag weather_hourly --from 2024-02-10 --to 2024-02-12 --replay --reprocess completed\nbackfill__2024-02-11T00:00:00+00:00 | 11 | skipped\nbackfill__2024-02-12T00:00:00+00:00 | 10 | skipped\nbackfill__2024-02-13T00:00:00+00:00 | 10 | skipped", "panels": [{"label": "passes after replay", "text": "11 / 10 / 10"}, {"label": "raw.landed_file rows", "text": "186 (unchanged)"}]}, {"title": "Hashes are equal before and after", "text": "Equal sha256 over business-column text, not equal table bytes. All four snapshot hashes match the start of the demo, and the mismatch view is empty.", "highlight": "hashes", "code": "core.weather_hourly | 91 | 21840 | d747c0ff284fdc757bc279110f9746c14881e8792542ca73d9121a48cdb63304\nrerun_hash_mismatch = 0\nweather_hourly is_paused=True, quake_events is_paused=True, daily_marts is_paused=True", "panels": [{"label": "core.quake_event", "text": "6328 rows, 94d94d91..."}, {"label": "mart.weather_daily", "text": "910 rows, 806f8bfd..."}, {"label": "mart.quake_daily", "text": "91 rows, d2b232d5..."}, {"label": "wall time of the whole script", "text": "3m37s"}]}]}</script><script>
+const spec = JSON.parse(document.getElementById("spec").textContent);
+const $ = (id) => document.getElementById(id);
+const last = spec.steps.length - 1;
+let i = 0, timer = null;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+spec.nodes.forEach((n, k) => {
+  if (k) $("flow").append(el("span", "arrow", "\u2192"));
+  const box = el("span", "node", n.label);
+  box.id = "node-" + n.id;
+  $("flow").append(box);
+});
+
+function show() {
+  const s = spec.steps[i];
+  spec.nodes.forEach((n) => $("node-" + n.id).classList.toggle("on", n.id === s.highlight));
+  $("step-title").textContent = s.title;
+  $("text").textContent = s.text || "";
+  $("code").textContent = s.code || "";
+  $("code").hidden = !s.code;
+  $("panels").replaceChildren(...(s.panels || []).map((p) => {
+    const d = el("div", "panel");
+    d.append(el("b", "", p.label), el("span", "", p.text));
+    return d;
+  }));
+  $("counter").textContent = (i + 1) + " / " + spec.steps.length;
+}
+function go(k) { i = Math.max(0, Math.min(last, k)); show(); }
+function stop() { clearInterval(timer); timer = null; $("play").textContent = "Play"; }
+function play() {
+  if (timer) return stop();
+  if (i === last) go(0);
+  $("play").textContent = "Pause";
+  timer = setInterval(() => { if (i >= last) stop(); else go(i + 1); }, 1800);
+}
+$("next").onclick = () => { stop(); go(i + 1); };
+$("back").onclick = () => { stop(); go(i - 1); };
+$("reset").onclick = () => { stop(); go(0); };
+$("play").onclick = play;
+document.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowRight") { stop(); go(i + 1); }
+  else if (e.key === "ArrowLeft") { stop(); go(i - 1); }
+});
+show();
+</script></body></html>

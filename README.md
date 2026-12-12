@@ -1,0 +1,506 @@
+# replay-engine: idempotent backfill and replay on real public data
+
+`replay-engine` loads two public APIs into Postgres with Airflow 3 and PySpark, and proves that any day of history can be
+rerun or replayed from raw files and give the same table. It runs on one laptop with `docker compose up`.
+
+Three DAGs do the work. `weather_hourly` loads Open-Meteo ERA5 hourly weather for 10 cities. `quake_events` merges USGS
+earthquake events by event id, and the newer revision wins. `daily_marts` aggregates both with Spark. Each day is one
+task pair: `land` (API to a content-addressed file) and `load` (stage, audit, publish in one transaction). Nothing reaches
+a reader before its audit passes. `scripts/backfill.py` plans the backfill, reruns and replays on top of
+`airflow backfill create`.
+
+It follows the DE Proving Ground spec de-04, cut down as described in [PLAN.md](PLAN.md). Where the README and the plan
+differ, the [Not built](#not-built) section says so.
+
+## Caveats
+
+Read these before the numbers.
+
+- **"Byte-identical" means equal sha256 over business-column text, not equal table bytes.** The hash functions
+  (`ops.weather_hourly_hash` and three more) format each row explicitly, sort by key with `collate "C"`, and hash the
+  text ([design.md](docs/design.md), determinism rule 6). Postgres page layout, row order on disk and the audit columns
+  are never hashed. The hash does react to a real change: one temperature moved by 0.1 changed the snapshot hash, and
+  the change was rolled back ([03-rerun.md](docs/evidence/M3.1/03-rerun.md)).
+- **Replay "makes zero API calls" is inferred, not measured on the network.** Evidence: the `land` task of all 91 replay
+  runs ended `skipped`, and `raw.landed_file` kept 186 rows before and after ([04-replay.md](docs/evidence/M3.1/04-replay.md)).
+  No packet capture was taken. A rerun also reads the existing raw file, so rerun and replay share the same `load` path.
+- **Replay ran into a populated warehouse, for weather and marts only.** It was never run from an empty core. A replay
+  into an emptied core also needs `truncate ops.applied_file` ([runbook](docs/runbook.md)).
+- **Crash recovery is mostly Airflow's own.** After a scheduler kill, the restarted scheduler resumed the backfill by
+  itself. Evidence is two manual drills ([05-chaos.md](docs/evidence/M3.1/05-chaos.md)) plus three automated drills in
+  [tests/integration/test_drills.py](tests/integration/test_drills.py). In the first drill no `load` was in flight at the
+  kill, so it does not prove the in-flight case. The second drill covers marts only, one run.
+- **The independent oracle is a sample.** It compared 6 of 910 weather city-days and 3 of 91 quake days against the live
+  APIs, with 0 unexplained differences ([oracle.md](docs/evidence/M3.2/oracle.md)). It is not a full comparison.
+- **CI has never run on GitHub.** The workflow passes `actionlint` locally ([ci.yml](.github/workflows/ci.yml)), but the
+  repository is not pushed yet, so PLAN result 6 is unmet ([governance.md](ledger/governance.md)).
+- **Everything ran on one machine.** Local Docker, keyless free APIs, no cloud. Timings below are laptop timings.
+
+Known issues, all open:
+
+| Issue | Effect | Workaround |
+|---|---|---|
+| The quake volume monitor can raise after a successful publish | The task is marked failed although the data is published | Airflow retries it. The retry is a no-op, because the newer-wins `MERGE` is idempotent ([governance.md](ledger/governance.md)) |
+| R18: if `raw.landed_file` is rebuilt by `adopt` from disk, `landed_at` follows file-name order | A day with two weather files may pick by name, not by landing order | Keep `raw.landed_file`. Lifts with a landing sequence kept on disk ([design.md](docs/design.md), R18) |
+| Live scheduled runs for 2026-12-10 and 2026-12-11 ended `audit_failed` | ERA5 has a lag of about 5 days, so those days are null and the `not_null` audit blocked them. Marts refused to build | Recover with `--refetch` once the archive has the day ([runbook](docs/runbook.md)). The audit gate working as designed, kept as evidence ([02-backfill.md](docs/evidence/M3.1/02-backfill.md)) |
+| `WAREHOUSE_DSN` set on the host with the compose hostname (`postgres`) crashes `backfill.py` | The upstream-gate query cannot resolve the name | Unset it on the host. The script then reads the warehouse through `docker compose exec`. Reported by the lead; no capture is filed |
+| `unpause` starts the live schedule | A backfill also starts today's scheduled runs | Pause the DAGs after a backfill, as `scripts/demo.sh` does |
+
+## Demo
+
+[scripts/demo.sh](scripts/demo.sh) reruns and then replays 3 days of `weather_hourly` on the running stack. It prints the
+four snapshot hashes, `rerun_hash_mismatch`, the per-day pass counts and the raw file count before and after, then
+pauses all three DAGs. It needs the Q1 2024 backfill already loaded. The captured run
+([docs/demo/transcript.md](docs/demo/transcript.md)) took 3 min 37 s and exited 0. Excerpt:
+
+```text
+== 2. rerun: uv run python scripts/backfill.py --dag weather_hourly --from 2024-02-10 --to 2024-02-12 --reprocess completed
+weather_hourly 2024-02-10..2024-02-12: 3 success, 0 failed []
+daily_marts 2024-02-10..2024-02-12: 3 success, 0 failed []
+== 4. replay: uv run python scripts/backfill.py --dag weather_hourly --from 2024-02-10 --to 2024-02-12 --replay --reprocess completed
+weather_hourly 2024-02-10..2024-02-12: 3 success, 0 failed []
+daily_marts 2024-02-10..2024-02-12: 3 success, 0 failed []
+== 5. after replay
+ core.weather_hourly |             91 | 21840 | d747c0ff284fdc757bc279110f9746c14881e8792542ca73d9121a48cdb63304
+-- rerun_hash_mismatch
+0
+-- land task state of the replay runs (airflow metadata): expect skipped
+ backfill__2024-02-11T00:00:00+00:00 |         11 | skipped
+ backfill__2024-02-12T00:00:00+00:00 |         10 | skipped
+ backfill__2024-02-13T00:00:00+00:00 |         10 | skipped
+== 6. pause all DAGs
+daily_marts is_paused=True
+quake_events is_paused=True
+weather_hourly is_paused=True
+```
+
+What the full transcript shows:
+
+| Check | Before | After rerun | After replay |
+|---|---|---|---|
+| Passes per day, 2024-02-10 / 11 / 12 | 9 / 8 / 8 | 10 / 9 / 9 | 11 / 10 / 10 |
+| Distinct hashes per day | 1 / 1 / 1 | 1 / 1 / 1 | 1 / 1 / 1 |
+| `rerun_hash_mismatch` | 0 | 0 | 0 |
+| `raw.landed_file` rows | 186 | 186 | 186 |
+| Four snapshot hashes | start values | equal to start | equal to start |
+
+Source: [docs/demo/transcript.md](docs/demo/transcript.md). The first run of the script is not kept, because its pause
+output was unclear. The script was changed to print `is_paused` per DAG, and this second run is the one filed.
+
+The step-by-step walkthrough (land, stage, audit, publish, rerun, replay, equal hashes) is a small HTML page:
+[docs/demo/index.html](docs/demo/index.html). GitHub does not render it inline. Open it from a clone, or view the
+screenshots below.
+
+![Airflow weather_hourly Dag Runs page: 93 Dag Runs, the visible rows are Backfill runs in state Success with conf replay: true, two scheduled runs for 2026-12-11 and 2026-12-12 in state Failed, and the grid at left shows land skipped (pink) and load success (green) per run](docs/img/airflow-weather-hourly-runs.png)
+
+The `weather_hourly` Runs tab. 93 runs: 91 backfill runs and 2 live scheduled runs that failed the `not_null` audit (ERA5
+lag). The rows shown come from the M3.1 replay pass (start 2026-12-12 00:33), so their conf is `replay: true` and `land`
+is skipped in the grid. A run id such as `backfill__2024-04-01` is the run for ds 2024-03-31.
+
+![Airflow daily_marts Dag Runs page: 93 Dag Runs, Backfill runs in state Success with replay: true, each about 20 seconds, and two scheduled runs in state Failed](docs/img/airflow-daily-marts-runs.png)
+
+The `daily_marts` Runs tab. Same 91 backfill runs, each one Spark job of about 20 s, and the same two failed live runs. The
+marts refused to build because their weather input was not published.
+
+Screenshots were taken with agent-browser on 2026-12-12 at the revision of this README, and are the only images committed
+besides the figures. Test output is in [docs/demo/test-output.md](docs/demo/test-output.md).
+
+## Architecture
+
+![As-built stack: Open-Meteo and USGS APIs feed fetch functions in the replay package, which land gzip files under data/raw and run PartitionJob in an Airflow 3.4.1 task; a PySpark 4.3 local job reads core over JDBC; PostgreSQL 17.12 holds the raw, stage, core, mart and ops schemas and the airflow database; dqkit runs SQL checks from DQ_CHECKS_PATH and obskit writes alerts to ops.alert and an optional webhook; GitHub Actions runs CI against a Postgres service](docs/figures/stack.png)
+
+The as-built stack. Airflow runs one `PartitionJob` per day. Postgres holds both the warehouse and Airflow's metadata
+database. Figure source: [stack.html](docs/figures/stack.html).
+
+| Module | Lines | Owns |
+|---|---|---|
+| [`src/replay/jobs.py`](src/replay/jobs.py) | 366 | `PartitionJob` (lock, stage, audit, publish, hash, run_log) and the weather, quake and mart jobs |
+| [`src/replay/raw.py`](src/replay/raw.py) | 70 | Content-addressed, write-once raw landing and `raw.landed_file` |
+| [`src/replay/sources.py`](src/replay/sources.py) | 71 | The only API calls: `fetch_weather`, `fetch_quakes` with retry |
+| [`src/replay/parse.py`](src/replay/parse.py) | 142 | Pure parsers that keep decimals as `Decimal` |
+| [`src/replay/plan.py`](src/replay/plan.py) | 47 | The backfill planner: root range, then each downstream DAG |
+| [`src/replay/spark_marts.py`](src/replay/spark_marts.py) | 92 | The Spark mart job over JDBC |
+| [`src/replay/db.py`](src/replay/db.py), [`migrate.py`](src/replay/migrate.py), [`config.py`](src/replay/config.py) | 24, 48, 27 | Connection and sorted advisory locks, hash-checked migrations, settings |
+| [`src/obskit/core.py`](src/obskit/core.py) | 153 | `Monitor` checks, Log, Table and Webhook sinks |
+| [`src/dqkit/__init__.py`](src/dqkit/__init__.py) | 26 | Runs `dq/checks/<schema.table>/*.sql`; a returned row is a violation |
+| [`dags/`](dags) | 47, 47, 38 | `weather_hourly`, `quake_events`, `daily_marts` |
+| [`scripts/backfill.py`](scripts/backfill.py) | 172 | Backfill, rerun, replay, refetch, resume |
+
+Line counts are `wc -l` at this commit.
+
+## Data
+
+| Source | What | Notes |
+|---|---|---|
+| [Open-Meteo archive API](https://open-meteo.com/) | Hourly `temperature_2m`, `relative_humidity_2m`, `precipitation`, `wind_speed_10m` for 10 cities, model `era5`, UTC | One call per day for all 10 cities. The response array is mapped to cities by request order, `order by city_id` (R13) |
+| [USGS FDSN event API](https://earthquake.usgs.gov/fdsnws/event/1/) | GeoJSON events, `minmagnitude=2.5` | One feature per event id. A revision keeps the id and raises `updated` |
+
+Grain and keys, from [design.md](docs/design.md):
+
+| Table | One row per | Key | History |
+|---|---|---|---|
+| `raw.landed_file` | landed file | `(source, ds, sha256)` | append-only |
+| `core.weather_hourly` | city x UTC hour | `(city_id, ts_utc)` | restate the whole day |
+| `core.quake_event` | USGS event, latest revision | `event_id`, version `(updated_ms, row_sha256)` | latest wins; older revisions stay in raw |
+| `mart.weather_daily` | city x UTC day | `(ds, city_id)` | restate the whole day |
+| `mart.quake_daily` | UTC day with at least one event | `ds` | restate the whole day |
+| `ops.run_log`, `ops.partition_hash` | DAG or table x ds x run x try | includes `try_number` | append-only |
+
+The business day is the UTC day everywhere. Every measure is `numeric` at a fixed scale, so rounding happens once, in
+Postgres. There is no personal data in either source.
+
+Measured sizes on 2024-01-15 ([M1.md](ledger/handoffs/M1.md)): the Open-Meteo answer for 10 cities is 12,761 B (2,010 B
+gzipped). The USGS answer with 66 events is 47,620 B (6,599 B gzipped). Over Q1 the quake volume was 6,328 events in 91
+days, between 40 and 176 a day ([02-backfill.md](docs/evidence/M3.1/02-backfill.md)). That is below the design probe
+of about 100 a day.
+
+## How it works, in figures
+
+![One day through WeatherJob.run: land fetches the API and writes a content-addressed file with no lock; load holds a per-day advisory lock, stages, runs four audits, then publishes in one transaction with partition_hash and run_log; a failing audit writes an alert and leaves core unchanged](docs/figures/fig-1-wap.png)
+
+Write-audit-publish. `land` is lock-free and idempotent. `load` stages, audits and publishes under one advisory lock. A
+failing audit leaves `core` on its last published version.
+
+![Three entrypoints, one code path: backfill calls the API in land, rerun finds the raw file in land, replay skips land; all three run PartitionJob.run with the same raw files in and the same partition_hash out](docs/figures/fig-2-three-entrypoints.png)
+
+Three ways in. A backfill, a rerun and a replay differ only in what `land` does. The `load` path is shared.
+
+![Quake revisions in either order: revision A then B updates the core row; B then A makes A a no-op; both orders give the same core row and the same input digest over ops.applied_file](docs/figures/fig-3-quake-revisions.png)
+
+Quake revisions. `MERGE` keeps the larger `(updated_ms, row_sha256)`, so an older revision after a newer one changes
+nothing, and the input digest is taken over the files actually applied.
+
+![The backfill planner: plan(weather_hourly, 2024-01-01, 2024-03-31) runs weather_hourly first, waits, then daily_marts over the same 91 days; quake_events is not in this plan](docs/figures/fig-4-planner.png)
+
+The planner. Every edge is identity (day d to day d). `plan()` runs the root range, then each downstream DAG over the same
+range, one `airflow backfill create` at a time.
+
+![Determinism and recovery over the same 91 days: backfill, three reruns, one replay and two scheduler-kill drills leave all four snapshot hashes unchanged, one distinct hash per day on 91 of 91 days, and rerun_hash_mismatch 0; a separate panel shows the live run for 2026-12-10 failing the not_null audit](docs/figures/fig-5-determinism.png)
+
+The result. Four snapshot hashes before and after, from the M3.1 evidence below.
+
+## Spec targets and measured results
+
+Environment: local Docker, PostgreSQL 17.12, Airflow 3.4.1, one machine. Targets are from
+[design.md](docs/design.md) (SLOs) and [PLAN.md](PLAN.md). Measured values are from
+[docs/evidence/M3.1/](docs/evidence/M3.1/) and [docs/evidence/M3.2/](docs/evidence/M3.2/oracle.md).
+
+| Target | Measured | Verdict | Source |
+|---|---|---|---|
+| 91 of 91 days hashed in every pass, one hash per day, `rerun_hash_mismatch = 0`, over 1 backfill + 3 reruns + 1 replay | 91 of 91 days with at least 5 passes and one hash; mismatch 0 | pass | [06-final.md](docs/evidence/M3.1/06-final.md) |
+| Completeness: 91 of 91 days at 240 rows (21,840) | 91 days at 240, 21,840 rows | pass | [06-final.md](docs/evidence/M3.1/06-final.md) |
+| Four tables unchanged by reruns and replay | The four snapshot hashes after the backfill equal those after 3 reruns, 1 quake rerun, 1 replay and 2 drills | pass (hash of business-column text) | [03-rerun.md](docs/evidence/M3.1/03-rerun.md), [04-replay.md](docs/evidence/M3.1/04-replay.md), [06-final.md](docs/evidence/M3.1/06-final.md) |
+| Oracle agreement, 0 differing values | 144 of 144 hourly rows (576 of 576 cells), 6 of 6 mart rows (36 of 36 cells), 198 of 198 quake events (594 of 594 fields); 9 API requests, seed 20240331 | pass on a sample | [oracle.md](docs/evidence/M3.2/oracle.md) |
+| Partitions published without passing the audit: 0 | An audit failure keeps the published day; an empty or all-null weather day fails the audit | pass by drill test, not by a count over history | [test_jobs.py](tests/integration/test_jobs.py), [test_drills.py](tests/integration/test_drills.py) |
+| Full 91-day weather backfill under 30 min | 18 min 42 s for weather plus Spark marts. Reruns took 1,139 s, 1,119 s and 1,207 s, the replay 1,185 s. The quake backfill took 1 min 28 s | pass | [02-backfill.md](docs/evidence/M3.1/02-backfill.md), [03-rerun.md](docs/evidence/M3.1/03-rerun.md), [04-replay.md](docs/evidence/M3.1/04-replay.md) |
+| `run_log` equation `rows_read = rows_written + rows_rejected + rows_collapsed` | 0 broken rows among 466 weather and 466 mart `published` rows | pass | [06-final.md](docs/evidence/M3.1/06-final.md) |
+| Weather freshness | Not an SLO. Live days within the ERA5 lag fail `not_null` | as designed | [02-backfill.md](docs/evidence/M3.1/02-backfill.md) |
+
+The definition of done in [PLAN.md](PLAN.md), item by item:
+
+| # | PLAN result | Status |
+|---|---|---|
+| 1 | `docker compose up` starts Postgres 17, Airflow 3.4.1, PySpark | Met. `docker compose ps` shows 4 services up and healthy |
+| 2 | Three DAGs on real data | Met |
+| 3 | Q1 2024 backfill, completeness, oracle, 3 reruns, replay | Met, with the caveats above |
+| 4 | Failure drills are automated tests | Met for 5 drills. Crash recovery is partly manual (see Caveats) |
+| 5 | `obskit` and `dq` used by every DAG; failures write `ops.alert` | Met. Tested in `tests/dags` and `tests/integration` |
+| 6 | CI on GitHub | **Not met.** Workflow written, never run on GitHub |
+| 7 | README with stack diagram, figures, evidence, demo | This file |
+
+Notes on the numbers:
+
+- The 466 `published` rows per DAG are 91 x 5 passes, plus 1 `dags test` row and 10 chaos-drill rows
+  ([06-final.md](docs/evidence/M3.1/06-final.md)).
+- The quake input digest changes between passes, because it covers every applied USGS file and the live days add files.
+  `ops.rerun_hash_mismatch` therefore compares only passes with the same digest for quakes. The per-day check
+  `count(distinct hash) = 1` is the one that covers all digests, and it holds ([03-rerun.md](docs/evidence/M3.1/03-rerun.md)).
+
+## Failure modes, and the test that proves each one
+
+The design lists 14 failures ([design.md](docs/design.md), failure table). This table gives the test for each one that
+has a test, and says so where it has none.
+
+| Failure | What must hold | Test |
+|---|---|---|
+| Duplicate run of one day | Same rows, one hash after 3 reruns | `test_weather_rerun_three_times_gives_one_hash_and_the_same_rows` ([test_jobs.py:82](tests/integration/test_jobs.py)); the M3.1 reruns on 91 days |
+| Crash in `land` after the rename | The next `land` registers the file instead of fetching | `test_a_retry_registers_a_file_written_before_the_crash` ([test_raw.py:27](tests/integration/test_raw.py)), `test_landing_adopts_an_unregistered_file_instead_of_fetching` ([test_jobs.py:153](tests/integration/test_jobs.py)) |
+| Crash in `load` before commit | The published day stays; a rerun matches its hash | `test_a_load_that_dies_before_commit_leaves_the_published_day_and_a_rerun_matches_it` ([test_drills.py:108](tests/integration/test_drills.py)) |
+| Crash after publish, before task success | The retry republishes the same hash | No dedicated test. Covered only by the rerun test above |
+| Empty or all-null weather day | The audit fails, an alert is written, the published day stays | `test_an_empty_weather_day_fails_the_audit_alerts_and_keeps_the_published_day` ([test_drills.py:173](tests/integration/test_drills.py)); live: 2026-12-10, `not_null = 240` ([02-backfill.md](docs/evidence/M3.1/02-backfill.md)) |
+| Empty quake day | It publishes and only raises a volume alert | `test_an_empty_quake_day_publishes_and_only_raises_a_volume_alert` ([test_jobs.py:309](tests/integration/test_jobs.py)) |
+| Corrupt raw file | The run is logged `failed`, alerted and re-raised | `test_a_corrupt_raw_file_logs_a_failed_run_alerts_and_reraises` ([test_jobs.py:120](tests/integration/test_jobs.py)) |
+| Audit failure | `core` stays; alert and `audit_failed` run_log row | `test_audit_failure_keeps_the_published_day_alerts_and_logs` ([test_jobs.py:96](tests/integration/test_jobs.py)) |
+| Revised quake event | The newer revision wins in either order; touched days are rehashed | `test_quake_newer_revision_wins_in_any_order_and_touched_days_are_rehashed` ([test_jobs.py:240](tests/integration/test_jobs.py)) |
+| Older revision replayed | `MERGE` is a no-op; no hash mismatch | `test_newer_then_older_revision_and_reruns_log_no_hash_mismatch` ([test_jobs.py:256](tests/integration/test_jobs.py)), `test_older_day_loaded_first_then_reruns_log_no_hash_mismatch` ([test_jobs.py:264](tests/integration/test_jobs.py)) |
+| Two writers on one day | The second waits for the lock, then rewrites identically | `test_a_second_writer_of_the_same_day_waits_on_the_lock` ([test_jobs.py:275](tests/integration/test_jobs.py)). It does not prove that stage and audit are inside the lock ([governance.md](ledger/governance.md), LATER) |
+| Backfill killed mid-range | Only unfinished days run again | `test_rerunning_only_the_unfinished_day_leaves_the_finished_day_untouched` ([test_drills.py:139](tests/integration/test_drills.py)); manual drills A and B ([05-chaos.md](docs/evidence/M3.1/05-chaos.md)) |
+| Replay builds the same hash from raw only | Same hash, no new raw file | `test_replay_reads_only_landed_files_and_rebuilds_the_same_hash` ([test_jobs.py:131](tests/integration/test_jobs.py)); M3.1 replay on 91 days |
+| Mart before its inputs | The task fails and retries | `test_marts_publish_both_tables_from_the_locked_core_day` ([test_jobs.py:318](tests/integration/test_jobs.py)) covers the publish. The upstream gate in `backfill.py` has no test I could find by name in `tests/unit/test_backfill_script.py`. It was exercised by the 3-day smoke ([07-fixed-backfill-smoke.md](docs/evidence/M3.1/07-fixed-backfill-smoke.md)) |
+
+The manual scheduler-kill drills ([05-chaos.md](docs/evidence/M3.1/05-chaos.md)):
+
+| Drill | What was killed | Result |
+|---|---|---|
+| A, weather slice 2024-02-01..10 | `airflow-scheduler`, once 4 new weather days were published | Every day still had 240 weather rows and its prior hash; no `load` was in flight. After `docker compose up -d --wait` the scheduler resumed the backfill by itself; `--reprocess failed` then ran in 26 s and printed 10 success |
+| B, marts slice 2024-02-01..10 | `airflow-scheduler`, with a Spark `load` running | `ops.run_log` had no new row at the kill and every day was at its prior hash. The restarted scheduler retried the two killed loads as try 7 and published them. `--reprocess failed` found nothing left |
+
+A killed try writes nothing to `ops.run_log` or `ops.alert`. Airflow's `task_instance` history is the only record of it.
+
+## Why the results can be trusted
+
+- **One independent oracle.** Neon (`gemini-4-neon`) wrote its own stdlib script with no import from `src/`, picked a
+  seeded sample, and compared the warehouse to live API answers ([oracle.py](docs/evidence/M3.2/oracle.py),
+  [oracle.md](docs/evidence/M3.2/oracle.md)).
+- **The hash reacts to change.** A 0.1 change on one temperature moved the snapshot hash, so an unchanged hash rules out a
+  changed row ([03-rerun.md](docs/evidence/M3.1/03-rerun.md)).
+- **Two review vendors, and they found different bugs.** The M0.2 design review used Sol and Neon. Sol found the concurrent
+  `MERGE` and null version sort; Neon found that `@daily` is point-in-time in Airflow 3 ([L-003](ledger/lessons.md),
+  [review-m0.2.md](docs/review-m0.2.md)). The design changed 15 times after one round (R1 to R15).
+- **Reviews were skipped, then caught.** The governor sent back 8 milestone handoffs. The commonest reason was that the PLAN
+  reviewer never ran. The lead then dispatched them all, and each ruling is filed ([governance.md](ledger/governance.md),
+  [L-011](ledger/lessons.md)).
+- **Mutation checks, per unit.** Examples: dropping the newer-wins guard failed 3 tests, `landed_at` ascending failed the
+  refetch test, and the drill suite killed 3 mutants (publish outside the transaction, unlock removed, audit guard
+  disabled) ([M2.md](ledger/handoffs/M2.md)). They were run on selected suites, not on all of them.
+- **RED before GREEN is not always on file.** The governor ruled that M1.2, M1.3 and M2.2 staged their RED run after the code
+  existed. The lead waived it, and wrote the rule going forward ([governance.md](ledger/governance.md)).
+- **The agents were audited from a trace.** Every tool call is logged to `ledger/trace.jsonl`. The tracer wrote the run
+  table ([agent-runs.md](ledger/agent-runs.md)). A trace row with `ok: true` only means the tool returned
+  ([L-005](ledger/lessons.md)), so output was read, not flags.
+- **Evidence is piped from the command.** Each capture in `docs/evidence/M3.1/` names its command, start time and exit
+  code. The governor re-ran `snapshot.sql` and `checks.sql` and found the numbers equal ([governance.md](ledger/governance.md)).
+
+## Design, with numbers
+
+Design doc: [docs/design.md](docs/design.md). Rulings: [docs/review-m0.2.md](docs/review-m0.2.md). DDL:
+[sql/migrations/](sql/migrations/).
+
+| Choice | Evidence | Source |
+|---|---|---|
+| Publish a day by delete and insert in one transaction, not a partition per day | 240 deletes and 240 inserts per publish. The partition arm needs 1,095 partitions over 3 years and DDL locks on the parent. The reverse trigger is a day over about 1M rows or a publish over 5 s | [design.md](docs/design.md), write paths |
+| `land` and `load` are separate tasks | `land` is lock-free and idempotent; `load` holds one connection and an advisory lock from first read to last write. A killed worker drops the lock with the connection | [design.md](docs/design.md), R1 |
+| Content-addressed raw files `<ds>.<sha8>.json.gz`, never renamed | gzip with `mtime=0`, tmp file then `os.replace`, then register. A crash between rename and insert is repaired by the next `land` | [design.md](docs/design.md), R6 |
+| The only clock is `data_interval_start` | All three DAGs use `CronDataIntervalTimetable("0 0 * * *", timezone="UTC")`. In Airflow 3.4.1 `@daily` is point-in-time by default | [design.md](docs/design.md), R2 |
+| Hashes use explicit formatting, `collate "C"` and no `t::text` | Identical hashes under `DateStyle` `SQL, DMY` and `ISO, YMD`, proven on Postgres 17 | [design.md](docs/design.md), determinism rule 6 |
+| Quake input digest over applied files, not landed files (R17) | See the postmortem | [design.md](docs/design.md), R16; [jobs.py](src/replay/jobs.py) |
+| Per-day atomicity, not all-or-nothing for a whole backfill | Mid-backfill a reader can see some days restated and others not. Lifts when a consumer reads a range and must not see mixed logic | [design.md](docs/design.md), R15 |
+| Volume is monitor-only | A zero-event quake day publishes; `obskit` alerts but never blocks | [design.md](docs/design.md), R12 |
+| Marts take three locks in order: `(3, day)`, `(1, day)`, `(2, 0)` | Keys are taken sorted, so two writers cannot deadlock | [design.md](docs/design.md), locks table; [interfaces.md](docs/interfaces.md) |
+| Spark in local mode inside the Airflow image | About 9.5 s a day on a cold task. JDBC needs `.option("driver", "org.postgresql.Driver")` ([L-002](ledger/lessons.md)) | [STATE.md](ledger/STATE.md), [M2.md](ledger/handoffs/M2.md) |
+
+Scale, estimated before the build ([design.md](docs/design.md)): 240 weather rows a day, 21,840 for 91 days, about 2 MB.
+The estimate for the Spark backfill was about 15 min for 91 days; the measured weather plus marts backfill was 18 min 42 s.
+
+## Operations
+
+All three DAGs are paused after a backfill and run on a `0 0 * * *` UTC schedule when unpaused. Alerts go to `ops.alert`
+and, if `ALERT_WEBHOOK_URL` is set, to a webhook. The webhook URL is never logged ([governance.md](ledger/governance.md)).
+
+| Task | Command |
+|---|---|
+| Start the stack | `make up` (creates `.env` from `.env.example`, builds the image, waits for health) |
+| Backfill a range, lineage order | `uv run python scripts/backfill.py --dag quake_events --from 2024-01-01 --to 2024-03-31 --no-downstream`, then `--dag weather_hourly` (it also runs `daily_marts`) |
+| Rerun the same days | `... --dag weather_hourly --from D1 --to D2 --reprocess completed` |
+| Replay from raw only | `... --replay --reprocess completed` |
+| Recover a day landed before the source was complete | `... --refetch --reprocess failed` (`--refetch` with `--replay` is refused) |
+| Resume after a crash | `docker compose up -d --wait`, then `... --reprocess failed` |
+| Stop | `make down` |
+
+### Exit codes of `scripts/backfill.py`
+
+| Code | Meaning |
+|---|---|
+| 0 | Every step finished with all days `success` |
+| 1 | A day failed, or an upstream DAG has no `published` row for a day in the range. The message names the DAG and days |
+| 2 | Timed out (default 120 min), another backfill still active at the timeout, or bad arguments such as `--refetch` with `--replay` |
+| 3 | An Airflow CLI call failed. Example: the scheduler is down, so `list-runs` cannot run |
+
+Source: [backfill.py](scripts/backfill.py), [runbook](docs/runbook.md).
+
+### Runbook
+
+Full text: [docs/runbook.md](docs/runbook.md). Checks after every action, with `psql` meaning
+`docker compose exec -T postgres psql -U warehouse -d warehouse`:
+
+```bash
+psql < docs/evidence/M3.1/checks.sql     # rerun_hash_mismatch = 0, one hash per table x ds, run_log equation
+psql < docs/evidence/M3.1/snapshot.sql   # rows and snapshot hash per table over 2024-01-01..2024-03-31
+```
+
+- Save the snapshot before any rewrite. After a rerun or replay the four hashes must not change.
+- Run migrations only through the compose `warehouse-migrate` service, never by hand ([L-007](ledger/lessons.md)).
+- Do not keep `airflow dags test X D` runs in a range you will backfill. A manual run occupies its logical date, so the
+  backfill skips that day. `dags test X D` loads ds D minus 1 ([L-006](ledger/lessons.md), [L-009](ledger/lessons.md)).
+- After a scheduler kill, `backfill create` is refused with `AlreadyRunningBackfill` while Airflow resumes the old one
+  ([L-010](ledger/lessons.md)). `backfill.py` waits for it, retrying every 15 s.
+- A weather day that audits `not_null` is not a crash. Wait for ERA5, then refetch.
+- One backfill at a time. Memory is the limit.
+
+### Data-quality checks
+
+Audits run on the stage table inside the lock, before publish. Each is a SQL file under `dq/checks/` that returns the
+violating rows. Zero rows is a pass.
+
+| Table | Check | Fails when |
+|---|---|---|
+| `stage.weather_hourly` | `completeness` | A day has other than 240 rows, or a city lacks 24 distinct hours; expected rows follow the `core.city` count |
+| `stage.weather_hourly` | `key_unique` | `(city_id, ts_utc)` appears twice |
+| `stage.weather_hourly` | `not_null` | Any measure is null (archive not ready, or schema drift) |
+| `stage.weather_hourly` | `range` | Temperature outside [-90, 60], precipitation or wind below 0, humidity outside [0, 100] |
+| `stage.quake_event` | `in_window` | Origin outside `[ds, ds+1)` |
+| `stage.quake_event` | `valid_row` | A required field is null, magnitude outside [-2, 10], status not `automatic` or `reviewed`, or latitude or longitude out of range |
+| `stage.weather_daily` | `reconcile` | Mart rows differ from locked core (symmetric difference, recomputed from core) |
+| `stage.quake_daily` | `reconcile` | `events` differs from the core count, or a mart row exists for a day with no events |
+
+Source: [design.md](docs/design.md) (WAP audits), [dq/checks/](dq/checks/), [governance.md](ledger/governance.md) (reconcile
+rewrite, b5074ec).
+
+## Postmortem: the quake digest named files the load had not applied (R16, R17)
+
+This was caught by the builder's own R17 test round, before any real run, so no published table was wrong.
+Sources: [design.md](docs/design.md) (R16), [M2.md](ledger/handoffs/M2.md), [governance.md](ledger/governance.md), commit
+`464e3c1`.
+
+**What we assumed.** After the M0.2 review, the lead ruled (R16) that a quake partition depends on every landed quake
+file, because loads take a global lock and rehash the days they touch. So `ops.partition_hash.input_sha256` for quakes was
+the sha256 of the sorted shas of all landed USGS files. A replay of the same file set would then never log a mismatch.
+
+**What happened.** R16 was written into the design after the review round and was never re-reviewed
+([governance.md](ledger/governance.md), M0.2 row). The first `jobs.py` (commit `0868f14`, 2026-12-11 22:53) implemented it
+and its tests passed. In the R17 round the same builder added an older-day-first order test and a corrupt-file test.
+4 tests failed against the R16 code, among them the older-day-first mismatch (M2.md, "R17 round 4 failed
+(older-day-first mismatch, corrupt-file failed-run)"). The order tests are
+`test_older_day_loaded_first_then_reruns_log_no_hash_mismatch` and
+`test_newer_then_older_revision_and_reruns_log_no_hash_mismatch` ([test_jobs.py](tests/integration/test_jobs.py)). The
+handoff does not name which test caught the quake case. The mechanism below is read from the fix's commit message.
+
+**Likely impact if it had shipped (reasoned, not observed).** A true replay could look like a nondeterminism bug, or a
+real change could hide behind a digest that did not change. The one metric the project exists to show,
+`rerun_hash_mismatch = 0`, would not have been reliable for quakes.
+
+**Root cause.** The digest covered what was landed, but the hash describes what was applied. In the commit message's words,
+the logged digest is now taken from the applied set "so loading days in any order logs one hash per input". A ruling added
+after the review was never checked against a second order of loads.
+
+**Fix.** Commit `464e3c1`, 2026-12-11 22:55, two minutes after the first version. It adds `ops.applied_file`
+([002_applied_file.sql](sql/migrations/002_applied_file.sql), 5 lines). Each USGS file a quake publish merges is recorded,
+and the logged digest is taken after the merge from that set, so loading days in any order logs one hash per input
+(commit message). The same commit makes any non-audit exception write a `failed` run_log row and one alert.
+
+**Test.** The two order tests above, and `test_a_corrupt_raw_file_logs_a_failed_run_alerts_and_reraises`. The builder's
+mutation checks that removed the newer-wins guard failed 3 tests ([M2.md](ledger/handoffs/M2.md)).
+
+**What it still costs.** The digest now moves between passes, because the live days add applied files. In M3.1 the quake
+tables showed up to 3 input digests per day, and `ops.rerun_hash_mismatch` compares only equal digests
+([03-rerun.md](docs/evidence/M3.1/03-rerun.md)). The check that covers all digests is one distinct hash per day. A replay
+into an emptied core must also truncate `ops.applied_file` ([runbook](docs/runbook.md)).
+
+**Lesson.** A ruling made after a review needs the same review. Test the order of loads, not only repeats of one load.
+
+**Also found, M3.1.** The `airflow dags test` runs left in Airflow blocked ds 2024-01-16 from the backfill, because they sat
+at logical date 2024-01-16 for ds 2024-01-15 ([01-baseline.md](docs/evidence/M3.1/01-baseline.md), [L-006](ledger/lessons.md),
+[L-009](ledger/lessons.md)). The three runs were deleted from Airflow metadata only. The warehouse rows stayed, and the
+backfill republished the day.
+
+## Limits
+
+- **Per-day atomicity only.** A reader can see some days restated and others not during a backfill (R15).
+- **Late quake revisions are not picked up automatically.** A revision after the day needs an explicit `--refetch`
+  ([design.md](docs/design.md), not built).
+- **USGS deletions are not applied.** The query has no delete signal.
+- **Weather is not fresh.** ERA5 lags about 5 days, and that figure is unverified ([design.md](docs/design.md)).
+- **A killed try leaves no `run_log` row.** Only Airflow's task history shows it.
+- **`unpause` starts the live schedule.** See the known issues.
+- **Local only.** One laptop, local Spark, no production load. The scale estimates for 10x cities are estimates.
+- **Open-Meteo's non-commercial limit** of 10,000 calls a day is cited in the design and not verified here. This project makes
+  about 91 weather calls for a full backfill.
+
+### Not built
+
+| Item | Status |
+|---|---|
+| All-or-nothing publish of a whole backfill (the spec's Iceberg branch fast-forward) | Agreed scope cut, R15 |
+| Persisted plan store with a content hash | Airflow's backfill and run records plus `ops` are the plan state |
+| Interval mappers for rollups and rolling windows | No such table exists |
+| Watermarks and automatic restatement of late data | Explicit `--refetch` instead |
+| Partition leases, Airflow pools, priority weights | Advisory locks and `max_active_runs` are enough on one laptop |
+| Table partitioning, batched Spark jobs, SCD2 for quakes, USGS delete handling, roles per layer, OpenLineage | Cost more code than a load this size needs |
+| Iceberg, dbt, Kafka, Kubernetes, Terraform, Celery, Great Expectations, Soda | Non-goals in [PLAN.md](PLAN.md) |
+| A GitHub CI run | Blocked until the repository exists |
+
+## Run it
+
+Prerequisites: Docker with Compose, [uv](https://docs.astral.sh/uv/), Python 3.12 (installed by uv).
+
+```bash
+cd replay-engine
+make up                               # copies .env.example to .env on first run, builds, waits for health
+uv run python scripts/backfill.py --dag quake_events   --from 2024-01-01 --to 2024-03-31 --no-downstream   # 1 min 28 s measured
+uv run python scripts/backfill.py --dag weather_hourly --from 2024-01-01 --to 2024-03-31                   # 18 min 42 s measured, with marts
+bash scripts/demo.sh                  # rerun, replay, hashes; pauses all DAGs at the end
+make down
+```
+
+The Airflow UI is at `http://127.0.0.1:8080`. The user and password are `_AIRFLOW_WWW_USER_USERNAME` and
+`_AIRFLOW_WWW_USER_PASSWORD` in `.env`. Postgres listens on `127.0.0.1:5433`. Open-Meteo and USGS need no key. The data
+under `data/` and the Postgres volume are not in git, so a fresh clone must run the two backfills before the demo.
+
+## Tests and checks
+
+| Command | Runs | Result at this revision |
+|---|---|---|
+| `uv run pytest tests/unit -q` | Planner, backfill script, hashes, parsers, raw, sources, obskit | 78 passed in 0.98 s |
+| `make test-int` | Integration tests against a test database on the compose Postgres: jobs, drills, dq, raw, migrate, schema, obskit | 82 passed in 7.05 s |
+| `docker compose exec -T airflow-scheduler python -m pytest /opt/airflow/tests/dags -q` | DAG integrity: imports, schedule, retries, alert callback, `land` and `load` rules | 11 passed in 2.51 s |
+| `make test-spark` | The Spark mart job, in the Airflow container | 3 passed in 13.20 s |
+| `make check` | `ruff check` and the unit tests | Not rerun for this README |
+
+Total: 174 tests. Real output: [docs/demo/test-output.md](docs/demo/test-output.md). CI ([ci.yml](.github/workflows/ci.yml))
+runs the same suites with actions pinned to commit SHAs, and has never run on GitHub.
+
+## How it was built
+
+Claude Code agents built it, one milestone at a time, each with a named owner agent, a skill list, a model and a reviewer
+([PLAN.md](PLAN.md)). A governor agent audited every handoff against that table, and a tracer agent kept the run table. The
+project memory is in [ledger/](ledger/): [STATE](ledger/STATE.md), [governance](ledger/governance.md),
+[lessons](ledger/lessons.md) (L-001 to L-016), [agent runs](ledger/agent-runs.md) and [handoffs](ledger/handoffs/).
+
+| Milestone | Commits | What landed |
+|---|---|---|
+| M0 design and runtime | `53cd36f`, `7a86bf8`, `0adecd1` | Design R1 to R15, compose stack, migrations as a deploy step |
+| M1 core | `3ce56e3`, `ec9e01c`, `33c4498`, `23d90c2`, `0868f14`, `464e3c1` | db and locks, obskit, dqkit, raw landing, the WAP job, R17 |
+| M2 DAGs, Spark, CI | `aa61096`, `0969256`, `12749af` | Spark marts, CI workflow, three DAGs and the planner |
+| M3.1 backfill and proof | `6385e8a` to `e08a687` | Q1 backfill, 3 reruns, replay, chaos drills |
+| M3.2 oracle | `900bfa0` | Independent reconciliation, PASS |
+| M4.1 figures | `9f33983`, `a1134af` | Stack diagram and five figures |
+| Review fixes | `b6ffcb0`, `0f37108`, `b3bce38`, `b5074ec`, `9cb774d`, `37bc45b` | Code and data review findings, R18 refetch, drill tests, dq reconcile, backfill gate, 3-day smoke |
+
+## Credits
+
+- Weather data: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0, non-commercial use, attribution required): "Weather data
+  by Open-Meteo.com".
+- Earthquake data: [USGS](https://earthquake.usgs.gov/) FDSN event web service (US government work, public domain).
+- Logos in the stack diagram: the Open-Meteo favicon, the USGS logo from Wikimedia Commons, and the others from
+  [svgl](https://svgl.app/) or the project's official brand pages.
+- Figure style: the agent-harness article by Maarten Grootendorst, replicated in
+  [docs/style/](docs/style/) and drawn with the `stack-diagram` and `diagram-design` skills.
+- Installed skills, agents and their sources: [.claude/SOURCES.md](.claude/SOURCES.md).
+
+## Repository layout
+
+| Path | What it holds |
+|---|---|
+| `src/replay/` | Pipeline core: jobs, raw landing, sources, parsers, planner, Spark marts, db, migrations |
+| `src/obskit/`, `src/dqkit/` | Observability library, data-quality runner |
+| `dq/checks/` | The 8 audit SQL files, one folder per stage table |
+| `dags/` | `weather_hourly`, `quake_events`, `daily_marts` |
+| `sql/migrations/` | `001_init.sql` (schemas, tables, hash functions, views), `002_applied_file.sql` |
+| `scripts/` | `backfill.py` (planner CLI), `demo.sh` (this README's demo) |
+| `tests/` | `unit/`, `integration/`, `dags/`, `spark/`, fixtures |
+| `docs/design.md`, `docs/runbook.md`, `docs/interfaces.md`, `docs/review-m0.2.md` | Design, operations, module interfaces, review rulings |
+| `docs/evidence/` | M3.1 backfill, rerun, replay, chaos captures with `snapshot.sql` and `checks.sql`; M3.2 oracle |
+| `docs/figures/` | The stack diagram and five figures, with HTML sources |
+| `docs/demo/`, `docs/img/` | Demo transcript, test output, whiteboard page, number trace; Airflow UI screenshots |
+| `ledger/` | State, governance rulings, lessons, agent runs, handoffs, trace |
+| `.github/workflows/` | CI |
