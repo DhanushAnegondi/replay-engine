@@ -1,0 +1,43 @@
+Using CPython 3.12.3 interpreter at: /usr/bin/python3
+Creating virtual environment at: .venv
+   Building replay-engine @ file:///home/user/Downloads/Vertical/replay-engine/.claude/worktrees/wf_df411a9d-329-1
+      Built replay-engine @ file:///home/user/Downloads/Vertical/replay-engine/.claude/worktrees/wf_df411a9d-329-1
+Installed 17 packages in 16ms
+...................F..F                                                  [100%]
+=================================== FAILURES ===================================
+________ test_a_dag_found_paused_is_paused_again_after_a_clean_backfill ________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x75209a9705c0>
+
+    def test_a_dag_found_paused_is_paused_again_after_a_clean_backfill(monkeypatch):
+        code, calls = main_with(monkeypatch, PAUSED, DONE)
+        assert code == 0
+>       assert calls[-1] == PAUSE
+E       AssertionError: assert ('dags', 'unp...ather_hourly') == ('dags', 'pau...ather_hourly')
+E         
+E         At index 1 diff: 'unpause' != 'pause'
+E         Use -v to get more diff
+
+tests/unit/test_backfill_script.py:165: AssertionError
+----------------------------- Captured stdout call -----------------------------
+weather_hourly 2024-01-01..2024-01-02: 2 success, 0 failed []
+__________ test_a_dag_found_paused_is_paused_again_after_a_failed_day __________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x75209a996360>
+
+    def test_a_dag_found_paused_is_paused_again_after_a_failed_day(monkeypatch):
+        code, calls = main_with(monkeypatch, PAUSED, {"2024-01-01": "success", "2024-01-02": "failed"})
+        assert code == 1
+>       assert calls[-1] == PAUSE
+E       AssertionError: assert ('dags', 'unp...ather_hourly') == ('dags', 'pau...ather_hourly')
+E         
+E         At index 1 diff: 'unpause' != 'pause'
+E         Use -v to get more diff
+
+tests/unit/test_backfill_script.py:183: AssertionError
+----------------------------- Captured stdout call -----------------------------
+weather_hourly 2024-01-01..2024-01-02: 1 success, 1 failed ['2024-01-02']
+=========================== short test summary info ============================
+FAILED tests/unit/test_backfill_script.py::test_a_dag_found_paused_is_paused_again_after_a_clean_backfill
+FAILED tests/unit/test_backfill_script.py::test_a_dag_found_paused_is_paused_again_after_a_failed_day
+2 failed, 21 passed in 0.10s

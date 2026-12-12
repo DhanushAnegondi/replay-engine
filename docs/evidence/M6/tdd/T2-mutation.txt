@@ -1,0 +1,18 @@
+.....................F.                                                  [100%]
+=================================== FAILURES ===================================
+_ test_a_timed_out_backfill_leaves_the_dag_unpaused_so_active_runs_keep_scheduling _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c131fc57d70>
+
+    def test_a_timed_out_backfill_leaves_the_dag_unpaused_so_active_runs_keep_scheduling(monkeypatch):
+        code, calls = main_with(monkeypatch, PAUSED, None)
+        assert code == 2
+>       assert PAUSE not in calls
+E       AssertionError: assert ('dags', 'pause', 'weather_hourly') not in [('dags', 'unpause', 'weather_hourly', '-o', 'json'), ('dags', 'pause', 'weather_hourly')]
+
+tests/unit/test_backfill_script.py:177: AssertionError
+----------------------------- Captured stdout call -----------------------------
+weather_hourly 2024-01-01..2024-01-02: timed out after 120 min, runs still queued or running
+=========================== short test summary info ============================
+FAILED tests/unit/test_backfill_script.py::test_a_timed_out_backfill_leaves_the_dag_unpaused_so_active_runs_keep_scheduling
+1 failed, 22 passed in 0.05s
