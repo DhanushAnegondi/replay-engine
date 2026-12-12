@@ -49,3 +49,10 @@
   ACCEPTED. Filter run_type backfill, wait for the active backfill, downstream steps always reprocess completed.
 - M2.1 default --max-active-runs 4 overrides marts' 2: ACCEPTED, default 2. data-engineer (Opus, worktree).
 - LATER: unpause starts the live schedule (documented L-008); exit 3 on a transient scheduler restart while polling.
+
+## Design review M4.1 figures (design-reviewer, Neon, 2026-12-12) - lead rulings
+- FAIL 4 FIX / 2 PASS. All fixes ACCEPTED, diagram-maker (Sonnet) dispatched; filenames kept for the README.
+- Honesty fixes (priority): fig-5 implied quake had rerun x3 + replay (it had rerun x1, no replay); stack: dq path,
+  Spark reads core, CI pytest uses its own postgres service; fig-4 source line + post-9cb774d upstream gate.
+- Style fixes: stack text >= 13 px, fig-1 black arrows (style spec), check chips >= 17 px, fig-4 bar moire, purple pill
+  2px black border, red dashed #7a1f1f, sentence-case captions.
