@@ -13,4 +13,5 @@ Recurring failure patterns. Newest on top. Each: pattern, why it happened, the c
 - L-008 (2026-12-11, M2.1): `airflow dags unpause` (needed so backfill runs leave queued) also starts the live schedule; with ERA5's 5-day lag the live run fails its audit. Accepted as evidence that the audit gate blocks incomplete data.
 - L-009 (2026-12-12, M3.1): a manual `dags test` run occupies its logical date, so a later backfill skips that day. Rule: test on dates outside the backfill range, or delete those runs before backfilling.
 - L-010 (2026-12-12, M3.1): after a scheduler kill, Airflow resumes the running backfill by itself; `backfill create` returns AlreadyRunningBackfill until it ends. Rule: resume = wait for the old backfill, then `--reprocess failed` (docs/runbook.md).
+- L-011 (2026-12-12, gate M1-M3): the lead skipped PLAN reviewers on 7 milestones after being sent back for the same at M0.3. Rule: a milestone is not closed in STATE.md until its PLAN reviewer's verdict is in the ledger; the lead dispatches the reviewer in the same turn as accepting the handoff.
 
