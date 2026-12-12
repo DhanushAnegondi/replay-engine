@@ -1,34 +1,140 @@
 {
  "title": "Rerun, then replay, three days of weather_hourly",
- "intro": "Real run of scripts/demo.sh on 2026-12-12 against the local stack (Airflow 3.4.1, Postgres 17.12). Days 2024-02-10..2024-02-12. Every value below is from docs/demo/transcript.md. The stage and audit steps are from the design (docs/design.md); the transcript shows only their outcome, 3 success, 0 failed.",
+ "intro": "Real run of scripts/demo.sh on 2026-12-12 at revision 19854aa (after M5) against the local stack (Airflow 3.4.1, Postgres 17.12). Days 2024-02-10..2024-02-12. Every value below is from docs/demo/transcript.md. The stage and audit steps are from the design (docs/design.md); the transcript shows only their outcome, 3 success, 0 failed.",
  "nodes": [
-  {"id": "land", "label": "land"},
-  {"id": "stage", "label": "stage"},
-  {"id": "audit", "label": "audit"},
-  {"id": "publish", "label": "publish"},
-  {"id": "hashes", "label": "hashes"}
+  {
+   "id": "land",
+   "label": "land"
+  },
+  {
+   "id": "stage",
+   "label": "stage"
+  },
+  {
+   "id": "audit",
+   "label": "audit"
+  },
+  {
+   "id": "publish",
+   "label": "publish"
+  },
+  {
+   "id": "hashes",
+   "label": "hashes"
+  }
  ],
  "steps": [
-  {"title": "Before: Q1 2024 is already published", "text": "Four snapshot hashes over 2024-01-01..2024-03-31, from docs/evidence/M3.1/snapshot.sql. Each of the three days has been published several times with one distinct hash.", "highlight": "hashes",
+  {
+   "title": "Before: Q1 2024 is already published",
+   "text": "Four snapshot hashes over 2024-01-01..2024-03-31, from docs/evidence/M3.1/snapshot.sql. Each of the three days has been published several times with one distinct hash.",
+   "highlight": "hashes",
    "code": "core.weather_hourly | 91 | 21840 | d747c0ff284fdc757bc279110f9746c14881e8792542ca73d9121a48cdb63304\nrerun_hash_mismatch = 0",
-   "panels": [{"label": "passes on 2024-02-10 / 11 / 12", "text": "9 / 8 / 8"}, {"label": "distinct hashes per day", "text": "1 / 1 / 1"}, {"label": "raw.landed_file rows", "text": "186"}]},
-  {"title": "Rerun: land finds the file it already has", "text": "Same dates, --reprocess completed. The land task finds the content-addressed raw file for each day, so no new file is registered.", "highlight": "land",
+   "panels": [
+    {
+     "label": "passes on 2024-02-10 / 11 / 12",
+     "text": "11 / 10 / 10"
+    },
+    {
+     "label": "distinct hashes per day",
+     "text": "1 / 1 / 1"
+    },
+    {
+     "label": "raw.landed_file rows",
+     "text": "280"
+    }
+   ]
+  },
+  {
+   "title": "Rerun: land finds the file it already has",
+   "text": "Same dates, --reprocess completed. The land task finds the content-addressed raw file for each day, so no new file is registered.",
+   "highlight": "land",
    "code": "uv run python scripts/backfill.py --dag weather_hourly --from 2024-02-10 --to 2024-02-12 --reprocess completed",
-   "panels": [{"label": "raw.landed_file rows after the rerun", "text": "186 (unchanged)"}]},
-  {"title": "Stage: parse the landed file for the day", "text": "load clears stage.weather_hourly for the ds and inserts the parsed rows, under the advisory lock for the day (design.md, write paths).", "highlight": "stage",
+   "panels": [
+    {
+     "label": "raw.landed_file rows after the rerun",
+     "text": "280 (unchanged)"
+    }
+   ]
+  },
+  {
+   "title": "Stage: parse the landed file for the day",
+   "text": "load clears stage.weather_hourly for the ds and inserts the parsed rows, under the advisory lock for the day (design.md, write paths).",
+   "highlight": "stage",
    "code": "weather_hourly 2024-02-10..2024-02-12: 3 success, 0 failed []",
-   "panels": [{"label": "rows per day", "text": "240 (10 cities x 24 h)"}]},
-  {"title": "Audit: four checks gate the publish", "text": "completeness, key_unique, not_null and range return violating rows. None came back: a failing audit would end the run as audit_failed and leave core unchanged.", "highlight": "audit",
+   "panels": [
+    {
+     "label": "rows per day",
+     "text": "240 (10 cities x 24 h)"
+    }
+   ]
+  },
+  {
+   "title": "Audit: four checks gate the publish",
+   "text": "completeness, key_unique, not_null and range return violating rows. None came back: a failing audit would end the run as audit_failed and leave core unchanged.",
+   "highlight": "audit",
    "code": "daily_marts 2024-02-10..2024-02-12: 3 success, 0 failed []",
-   "panels": [{"label": "runs failed", "text": "0 of 3 (weather), 0 of 3 (marts)"}]},
-  {"title": "Publish: one transaction per day", "text": "Delete and insert of the day, one ops.partition_hash row and one ops.run_log row commit together. Each rerun adds one pass per day.", "highlight": "publish",
-   "code": "2024-02-10 | 10 | 1\n2024-02-11 |  9 | 1\n2024-02-12 |  9 | 1",
-   "panels": [{"label": "passes after rerun", "text": "10 / 9 / 9"}, {"label": "distinct hashes", "text": "1 / 1 / 1"}]},
-  {"title": "Replay: land is skipped, load reads the raw files", "text": "Same days with --replay. Airflow records the land task of every replay run as skipped. Zero API calls is inferred from skipped land and no new raw file, not measured on the network.", "highlight": "land",
-   "code": "uv run python scripts/backfill.py --dag weather_hourly --from 2024-02-10 --to 2024-02-12 --replay --reprocess completed\nbackfill__2024-02-11T00:00:00+00:00 | 11 | skipped\nbackfill__2024-02-12T00:00:00+00:00 | 10 | skipped\nbackfill__2024-02-13T00:00:00+00:00 | 10 | skipped",
-   "panels": [{"label": "passes after replay", "text": "11 / 10 / 10"}, {"label": "raw.landed_file rows", "text": "186 (unchanged)"}]},
-  {"title": "Hashes are equal before and after", "text": "Equal sha256 over business-column text, not equal table bytes. All four snapshot hashes match the start of the demo, and the mismatch view is empty.", "highlight": "hashes",
-   "code": "core.weather_hourly | 91 | 21840 | d747c0ff284fdc757bc279110f9746c14881e8792542ca73d9121a48cdb63304\nrerun_hash_mismatch = 0\nweather_hourly is_paused=True, quake_events is_paused=True, daily_marts is_paused=True",
-   "panels": [{"label": "core.quake_event", "text": "6328 rows, 94d94d91..."}, {"label": "mart.weather_daily", "text": "910 rows, 806f8bfd..."}, {"label": "mart.quake_daily", "text": "91 rows, d2b232d5..."}, {"label": "wall time of the whole script", "text": "3m37s"}]}
+   "panels": [
+    {
+     "label": "runs failed",
+     "text": "0 of 3 (weather), 0 of 3 (marts)"
+    }
+   ]
+  },
+  {
+   "title": "Publish: one transaction per day",
+   "text": "Delete and insert of the day, one ops.partition_hash row and one ops.run_log row commit together. Each rerun adds one pass per day.",
+   "highlight": "publish",
+   "code": "2024-02-10 | 12 | 1\n2024-02-11 | 11 | 1\n2024-02-12 | 11 | 1",
+   "panels": [
+    {
+     "label": "passes after rerun",
+     "text": "12 / 11 / 11"
+    },
+    {
+     "label": "distinct hashes",
+     "text": "1 / 1 / 1"
+    }
+   ]
+  },
+  {
+   "title": "Replay: land adopts the file from disk, load reads it",
+   "text": "Same days with --replay (it implies --reprocess completed). Since M5 the land task of every replay run ends success: it adopts the raw file from disk without an API call. Zero API calls is measured with the network cut in M5 D1 and D7a (docs/evidence/M5), not in this demo run; here the network stayed up and raw.landed_file did not change.",
+   "highlight": "land",
+   "code": "uv run python scripts/backfill.py --dag weather_hourly --from 2024-02-10 --to 2024-02-12 --replay\nbackfill__2024-02-11T00:00:00+00:00 | 13 | success\nbackfill__2024-02-12T00:00:00+00:00 | 12 | success\nbackfill__2024-02-13T00:00:00+00:00 | 12 | success",
+   "panels": [
+    {
+     "label": "passes after replay",
+     "text": "13 / 12 / 12"
+    },
+    {
+     "label": "raw.landed_file rows",
+     "text": "280 (unchanged)"
+    }
+   ]
+  },
+  {
+   "title": "Hashes are equal before and after",
+   "text": "Equal sha256 over business-column text, not equal table bytes. All four snapshot hashes match the start of the demo, and the mismatch view is empty.",
+   "highlight": "hashes",
+   "code": "core.weather_hourly | 91 | 21840 | d747c0ff284fdc757bc279110f9746c14881e8792542ca73d9121a48cdb63304\ncore.quake_event | 91 | 6366 | 301480e818761cea761beb5b2c1c16ef7016c9bf67ac6e26280043f483d02cfb\nrerun_hash_mismatch = 0\nweather_hourly is_paused=True, quake_events is_paused=True, daily_marts is_paused=True",
+   "panels": [
+    {
+     "label": "core.quake_event",
+     "text": "6366 rows, 301480e8..."
+    },
+    {
+     "label": "mart.weather_daily",
+     "text": "910 rows, 806f8bfd..."
+    },
+    {
+     "label": "mart.quake_daily",
+     "text": "91 rows, d2b232d5..."
+    },
+    {
+     "label": "wall time of the whole script",
+     "text": "3m37s"
+    }
+   ]
+  }
  ]
 }
