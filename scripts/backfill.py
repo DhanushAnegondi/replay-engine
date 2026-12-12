@@ -116,8 +116,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--reprocess",
         choices=["none", "failed", "completed"],
-        default="none",
-        help="root DAG only; downstream steps always reprocess completed",
+        help="root DAG only; default none, completed with --replay/--refetch; downstream always completed",
     )
     parser.add_argument("--replay", action="store_true", help="land from disk only, never fetch")
     parser.add_argument(
@@ -136,6 +135,7 @@ def main() -> int:
     args = parse_args()
     conf = {key: True for key in ("replay", "refetch") if getattr(args, key)}
     timeout_s = args.timeout_minutes * 60
+    requested = args.reprocess or ("completed" if conf else "none")
 
     steps = plan(args.dag, args.start, args.end)[: 1 if args.no_downstream else None]
     planned = {step.dag_id for step in steps}
@@ -149,7 +149,7 @@ def main() -> int:
         command = [
             "backfill", "create", "--dag-id", step.dag_id,
             "--from-date", step.start.isoformat(), "--to-date", step.end.isoformat(),
-            "--reprocess-behavior", reprocess_behavior(index, args.reprocess),
+            "--reprocess-behavior", reprocess_behavior(index, requested),
             "--max-active-runs", str(args.max_active_runs),
         ]  # fmt: skip
         if conf:

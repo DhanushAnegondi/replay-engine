@@ -100,3 +100,39 @@ def test_max_active_runs_defaults_to_two(monkeypatch):
         "sys.argv", ["backfill.py", "--dag", "weather_hourly", "--from", "2024-01-01", "--to", "2024-01-01"]
     )
     assert backfill.parse_args().max_active_runs == 2
+
+
+def root_backfill_argv(monkeypatch, *flags):
+    monkeypatch.setattr(
+        "sys.argv",
+        ["backfill.py", "--dag", "weather_hourly", "--from", "2024-01-01", "--to", "2024-01-02",
+         "--no-downstream", *flags],
+    )  # fmt: skip
+    created = []
+    monkeypatch.setattr(backfill, "upstream_gaps", lambda step, skip: False)
+    monkeypatch.setattr(backfill, "airflow", lambda *args: "")
+    monkeypatch.setattr(backfill, "create_backfill", lambda args, timeout_s: created.append(args) or True)
+    monkeypatch.setattr(
+        backfill, "wait", lambda step, timeout_s: {"2024-01-01": "success", "2024-01-02": "success"}
+    )
+    assert backfill.main() == 0
+    return created[0]
+
+
+def reprocess_of(argv):
+    return argv[argv.index("--reprocess-behavior") + 1]
+
+
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [
+        ([], "none"),
+        (["--replay"], "completed"),
+        (["--refetch"], "completed"),
+        (["--replay", "--reprocess", "failed"], "failed"),
+        (["--refetch", "--reprocess", "none"], "none"),
+        (["--reprocess", "failed"], "failed"),
+    ],
+)
+def test_replay_and_refetch_rerun_done_days_unless_reprocess_is_explicit(monkeypatch, flags, expected):
+    assert reprocess_of(root_backfill_argv(monkeypatch, *flags)) == expected
