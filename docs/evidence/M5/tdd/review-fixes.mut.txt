@@ -1,0 +1,132 @@
+...........FFFF                                                          [100%]
+=================================== FAILURES ===================================
+_ test_land_passes_the_replay_param_to_the_lander[True-weather_hourly-land_weather] _
+
+dagbag = <airflow.dag_processing.dagbag.DagBag object at 0x78c5c9928fb0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x78c5c931e150>
+dag_id = 'weather_hourly', lander = 'land_weather', replay = True
+
+    @pytest.mark.parametrize(
+        ("dag_id", "lander"), [("weather_hourly", "land_weather"), ("quake_events", "land_quakes")]
+    )
+    @pytest.mark.parametrize("replay", [True, False])
+    def test_land_passes_the_replay_param_to_the_lander(dagbag, monkeypatch, dag_id, lander, replay):
+        callable_ = dagbag.get_dag(dag_id).get_task("land").python_callable
+        seen = {}
+        names = callable_.__globals__
+        monkeypatch.setitem(names, lander, lambda *args, **kwargs: seen.update(kwargs))
+        monkeypatch.setitem(names, "RawStore", lambda *args: None)
+        monkeypatch.setitem(names, "connect", lambda dsn: nullcontext())
+        monkeypatch.setitem(
+            names, "Settings", SimpleNamespace(from_env=lambda: SimpleNamespace(warehouse_dsn="", raw_path=""))
+        )
+    
+        callable_(
+            params={"replay": replay, "refetch": False},
+            data_interval_start=datetime(2024, 1, 15, tzinfo=timezone.utc),
+        )
+    
+>       assert seen["replay"] is replay
+               ^^^^^^^^^^^^^^
+E       KeyError: 'replay'
+
+tests/dags/test_dag_integrity.py:80: KeyError
+_ test_land_passes_the_replay_param_to_the_lander[True-quake_events-land_quakes] _
+
+dagbag = <airflow.dag_processing.dagbag.DagBag object at 0x78c5c9928fb0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x78c5c931d8e0>
+dag_id = 'quake_events', lander = 'land_quakes', replay = True
+
+    @pytest.mark.parametrize(
+        ("dag_id", "lander"), [("weather_hourly", "land_weather"), ("quake_events", "land_quakes")]
+    )
+    @pytest.mark.parametrize("replay", [True, False])
+    def test_land_passes_the_replay_param_to_the_lander(dagbag, monkeypatch, dag_id, lander, replay):
+        callable_ = dagbag.get_dag(dag_id).get_task("land").python_callable
+        seen = {}
+        names = callable_.__globals__
+        monkeypatch.setitem(names, lander, lambda *args, **kwargs: seen.update(kwargs))
+        monkeypatch.setitem(names, "RawStore", lambda *args: None)
+        monkeypatch.setitem(names, "connect", lambda dsn: nullcontext())
+        monkeypatch.setitem(
+            names, "Settings", SimpleNamespace(from_env=lambda: SimpleNamespace(warehouse_dsn="", raw_path=""))
+        )
+    
+        callable_(
+            params={"replay": replay, "refetch": False},
+            data_interval_start=datetime(2024, 1, 15, tzinfo=timezone.utc),
+        )
+    
+>       assert seen["replay"] is replay
+               ^^^^^^^^^^^^^^
+E       KeyError: 'replay'
+
+tests/dags/test_dag_integrity.py:80: KeyError
+_ test_land_passes_the_replay_param_to_the_lander[False-weather_hourly-land_weather] _
+
+dagbag = <airflow.dag_processing.dagbag.DagBag object at 0x78c5c9928fb0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x78c5c931f830>
+dag_id = 'weather_hourly', lander = 'land_weather', replay = False
+
+    @pytest.mark.parametrize(
+        ("dag_id", "lander"), [("weather_hourly", "land_weather"), ("quake_events", "land_quakes")]
+    )
+    @pytest.mark.parametrize("replay", [True, False])
+    def test_land_passes_the_replay_param_to_the_lander(dagbag, monkeypatch, dag_id, lander, replay):
+        callable_ = dagbag.get_dag(dag_id).get_task("land").python_callable
+        seen = {}
+        names = callable_.__globals__
+        monkeypatch.setitem(names, lander, lambda *args, **kwargs: seen.update(kwargs))
+        monkeypatch.setitem(names, "RawStore", lambda *args: None)
+        monkeypatch.setitem(names, "connect", lambda dsn: nullcontext())
+        monkeypatch.setitem(
+            names, "Settings", SimpleNamespace(from_env=lambda: SimpleNamespace(warehouse_dsn="", raw_path=""))
+        )
+    
+        callable_(
+            params={"replay": replay, "refetch": False},
+            data_interval_start=datetime(2024, 1, 15, tzinfo=timezone.utc),
+        )
+    
+>       assert seen["replay"] is replay
+               ^^^^^^^^^^^^^^
+E       KeyError: 'replay'
+
+tests/dags/test_dag_integrity.py:80: KeyError
+_ test_land_passes_the_replay_param_to_the_lander[False-quake_events-land_quakes] _
+
+dagbag = <airflow.dag_processing.dagbag.DagBag object at 0x78c5c9928fb0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x78c5c931ff80>
+dag_id = 'quake_events', lander = 'land_quakes', replay = False
+
+    @pytest.mark.parametrize(
+        ("dag_id", "lander"), [("weather_hourly", "land_weather"), ("quake_events", "land_quakes")]
+    )
+    @pytest.mark.parametrize("replay", [True, False])
+    def test_land_passes_the_replay_param_to_the_lander(dagbag, monkeypatch, dag_id, lander, replay):
+        callable_ = dagbag.get_dag(dag_id).get_task("land").python_callable
+        seen = {}
+        names = callable_.__globals__
+        monkeypatch.setitem(names, lander, lambda *args, **kwargs: seen.update(kwargs))
+        monkeypatch.setitem(names, "RawStore", lambda *args: None)
+        monkeypatch.setitem(names, "connect", lambda dsn: nullcontext())
+        monkeypatch.setitem(
+            names, "Settings", SimpleNamespace(from_env=lambda: SimpleNamespace(warehouse_dsn="", raw_path=""))
+        )
+    
+        callable_(
+            params={"replay": replay, "refetch": False},
+            data_interval_start=datetime(2024, 1, 15, tzinfo=timezone.utc),
+        )
+    
+>       assert seen["replay"] is replay
+               ^^^^^^^^^^^^^^
+E       KeyError: 'replay'
+
+tests/dags/test_dag_integrity.py:80: KeyError
+=========================== short test summary info ============================
+FAILED tests/dags/test_dag_integrity.py::test_land_passes_the_replay_param_to_the_lander[True-weather_hourly-land_weather]
+FAILED tests/dags/test_dag_integrity.py::test_land_passes_the_replay_param_to_the_lander[True-quake_events-land_quakes]
+FAILED tests/dags/test_dag_integrity.py::test_land_passes_the_replay_param_to_the_lander[False-weather_hourly-land_weather]
+FAILED tests/dags/test_dag_integrity.py::test_land_passes_the_replay_param_to_the_lander[False-quake_events-land_quakes]
+4 failed, 11 passed in 2.31s
