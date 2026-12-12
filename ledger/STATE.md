@@ -20,3 +20,4 @@
 - M3.2 oracle PASS (900bfa0). Running: M4.1 design-reviewer (Neon), M4.2 README (results-capturer). Then fact-checker
   (Neon) on README, final governor gate (Fable), push once the user creates the GitHub repo.
 
+- 2026-12-12 FINAL: governor gate ACCEPT WITH CONDITIONS; follow-ups done (verbatim reviews, monitor fix e88c144, tracer final 99b3cf7). Open: user creates GitHub repo -> push + CI URL (PLAN result 6); Airflow --reprocess failed test (result 4 PARTLY). DAGs paused.
