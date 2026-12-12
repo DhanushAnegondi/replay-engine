@@ -12,3 +12,6 @@
 - M2 done: DAGs + planner (12749af), Spark marts, CI. Migrations now a compose deploy step (0adecd1). M2.3 folded into
   M1.1b tests + M3.1 drills (deviation, see handoffs/M2.md). M4.1 figures returned to docs/figures (lead review pending).
 - Next: M3.1 backfill 2024-01-01..03-31 (91 days, 21,840 weather rows), 3 reruns + 1 replay, scheduler-kill drill.
+- M3.1 done and lead-verified (21,840 rows, mismatch 0, 1 hash/day). DAGs paused. Next: M3.2 Neon oracle, governor gate
+  M1-M3 (Fable), tracer M1-M3, fig-5; then M4.2 README.
+

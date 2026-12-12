@@ -11,3 +11,6 @@ Recurring failure patterns. Newest on top. Each: pattern, why it happened, the c
 - L-006 (2026-12-11, M2.1): `airflow dags test <dag> D` runs the interval ending at D, so it loads ds D-1 with a data-interval timetable. Rule: pass D+1 to test ds D; backfills are unaffected.
 - L-007 (2026-12-11, M2.2/M2.1): two agents found the dev warehouse unmigrated and migrated it by hand. Rule: migrations are a deploy step (compose `warehouse-migrate`, 0adecd1), never an agent's manual fix.
 - L-008 (2026-12-11, M2.1): `airflow dags unpause` (needed so backfill runs leave queued) also starts the live schedule; with ERA5's 5-day lag the live run fails its audit. Accepted as evidence that the audit gate blocks incomplete data.
+- L-009 (2026-12-12, M3.1): a manual `dags test` run occupies its logical date, so a later backfill skips that day. Rule: test on dates outside the backfill range, or delete those runs before backfilling.
+- L-010 (2026-12-12, M3.1): after a scheduler kill, Airflow resumes the running backfill by itself; `backfill create` returns AlreadyRunningBackfill until it ends. Rule: resume = wait for the old backfill, then `--reprocess failed` (docs/runbook.md).
+
