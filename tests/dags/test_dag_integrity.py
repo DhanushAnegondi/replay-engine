@@ -1,4 +1,6 @@
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from airflow.dag_processing.dagbag import DagBag
@@ -53,3 +55,26 @@ def test_load_runs_after_a_skipped_land(dagbag, dag_id):
 @pytest.mark.parametrize("dag_id", ["weather_hourly", "quake_events"])
 def test_land_refetches_only_when_asked(dagbag, dag_id):
     assert dagbag.get_dag(dag_id).params["refetch"] is False
+
+
+@pytest.mark.parametrize(
+    ("dag_id", "lander"), [("weather_hourly", "land_weather"), ("quake_events", "land_quakes")]
+)
+@pytest.mark.parametrize("replay", [True, False])
+def test_land_passes_the_replay_param_to_the_lander(dagbag, monkeypatch, dag_id, lander, replay):
+    callable_ = dagbag.get_dag(dag_id).get_task("land").python_callable
+    seen = {}
+    names = callable_.__globals__
+    monkeypatch.setitem(names, lander, lambda *args, **kwargs: seen.update(kwargs))
+    monkeypatch.setitem(names, "RawStore", lambda *args: None)
+    monkeypatch.setitem(names, "connect", lambda dsn: nullcontext())
+    monkeypatch.setitem(
+        names, "Settings", SimpleNamespace(from_env=lambda: SimpleNamespace(warehouse_dsn="", raw_path=""))
+    )
+
+    callable_(
+        params={"replay": replay, "refetch": False},
+        data_interval_start=datetime(2024, 1, 15, tzinfo=timezone.utc),
+    )
+
+    assert seen["replay"] is replay
