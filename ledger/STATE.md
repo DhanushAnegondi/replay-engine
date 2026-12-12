@@ -14,4 +14,9 @@
 - Next: M3.1 backfill 2024-01-01..03-31 (91 days, 21,840 weather rows), 3 reruns + 1 replay, scheduler-kill drill.
 - M3.1 done and lead-verified (21,840 rows, mismatch 0, 1 hash/day). DAGs paused. Next: M3.2 Neon oracle, governor gate
   M1-M3 (Fable), tracer M1-M3, fig-5; then M4.2 README.
+- 2026-12-12: gate M1-M3 (governor/Fable) sent back 7 milestones for skipped reviewers; all reviews now run and ruled
+  (code-reviewer/Sol, data-reviewer/Neon), fixes merged: b6ffcb0, 0f37108 (R18), b3bce38 (M2.3 drills), b5074ec (dq
+  reconcile), 9cb774d (backfill). Lead verified: unit 78, integration 82, dags 11; 3-day real smoke hashes unchanged.
+- M3.2 oracle PASS (900bfa0). Running: M4.1 design-reviewer (Neon), M4.2 README (results-capturer). Then fact-checker
+  (Neon) on README, final governor gate (Fable), push once the user creates the GitHub repo.
 
