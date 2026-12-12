@@ -48,8 +48,12 @@ def session():
             logical = DAY1 + timedelta(days=day - 1)
             session.add(
                 DagRun(
-                    dag_id=DAG_ID, run_id=f"probe_{day}", run_type=run_type, state=state,
-                    logical_date=logical, run_after=logical + timedelta(days=1),
+                    dag_id=DAG_ID,
+                    run_id=f"probe_{day}",
+                    run_type=run_type,
+                    state=state,
+                    logical_date=logical,
+                    run_after=logical + timedelta(days=1),
                     start_date=logical + timedelta(days=1),
                 )
             )
@@ -61,7 +65,11 @@ def session():
 @pytest.mark.parametrize("behavior", list(ReprocessBehavior))
 def test_airflow_private_do_dry_run_selects_dates_per_reprocess_behavior(session, behavior):
     infos = _do_dry_run(
-        dag_id=DAG_ID, from_date=DAY1, to_date=DAY1 + timedelta(days=7),
-        reverse=False, reprocess_behavior=behavior, session=session,
+        dag_id=DAG_ID,
+        from_date=DAY1,
+        to_date=DAY1 + timedelta(days=7),
+        reverse=False,
+        reprocess_behavior=behavior,
+        session=session,
     )
     assert {i.logical_date.day for i in infos} == SELECTED[behavior]

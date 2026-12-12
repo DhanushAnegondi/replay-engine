@@ -190,7 +190,11 @@ backfill__2024-02-23T00:00:00+00:00|backfill|success|2024-02-22 00:00:00+00|2026
 | 6 paused | all 3 DAGs `True` after the run, so T2 held for weather_hourly. No DAG needed a manual pause |
 
 Notes:
-1. `core.quake_event` 2024-02-23 has 2 distinct hashes (702b2fda... with 73 rows, ae7051c0... with 71 rows). It was already so at T0 and is not changed by this drill; `quake_events` did not run. It is a different DAG's partition. I did not investigate it. It may be a live-USGS revision, which is unverified. `rerun_hash_mismatch` stays 0 because that view groups by `input_sha256`.
+1. `core.quake_event` 2024-02-23 has 2 distinct hashes (702b2fda... with 73 rows, ae7051c0... with 71 rows). It was already so at T0 and is not changed by this drill; `quake_events` did not run. It is a different DAG's partition. I did not investigate it. Lead, verified from `ops.partition_hash`: 71 rows (ae7051c0) under inputs 9aa07127 and d41fe9ba before M5, then 73 rows (702b2fda) under input 41d0e731 at 2026-12-12 04:20:24, the M5 D7b refetch that added 2 deleted tombstones for this day. A new input, so a new hash; not a rerun mismatch. `rerun_hash_mismatch` stays 0 because that view groups by `input_sha256`.
 2. No live run was created at unpause: the only runs started after T0 are the one backfill run (4b). The two earlier `scheduled` runs (logical 2026-12-10 and 2026-12-11) are failed and started before T0, from earlier sessions. Why none appeared this time is inferred, not tested: a scheduled run for the latest interval already existed.
 
 Limit: one drill, one day, `--replay` (offline). It shows selection and idempotent republish, not behaviour against a live API.
+
+## Lead corrections after the independent check (governor, Fable)
+- The pre-drill `ops.partition_hash` count for 2024-02-21..23 is 60 rows (logged_at <= T0), not 51; the 13 distinct (table, ds, hash) triples are unaffected.
+- The empty `--no-backfill` list was produced with the window filter: `airflow dags list-runs weather_hourly --no-backfill --start-date 2024-02-21 --end-date 2024-02-24 -o json` returns `[]`; unfiltered it lists the 2 failed scheduled runs of 2026-12-10/11 from earlier sessions.

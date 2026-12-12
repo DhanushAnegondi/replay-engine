@@ -296,3 +296,16 @@ Governor skills: poteto-mode worker.md and SKILL.md (Read), principle-prove-it-w
 pipeline-operations SKILL.md (Read), verification-gate and agent-contract (injected command blocks).
 principle-prove-it-works changed one choice: the two suites and the pause state were rerun at this head, not taken
 from the handoffs.
+
+## Lead response to the M6 governor gate (2026-12-12)
+- V1: the four PASS verdicts, the drill check and the fact-check are now verbatim in ledger/reviews/m6-code.md.
+- V2: fact-checker re-run on the final head follows (below, when recorded).
+- V3: pipeline-operations arrived as an injected command block for the drill agent (L-019 amended); accepted.
+- V4: T3's fix and tests share commit f8b8f59, so test-first order is not provable from git; T3.md's RED is the
+  builder's summary. Recorded as a deviation, not re-run.
+- V5: models. The workflow script set model "sonnet" on every builder and drill agent and "fable" on every reviewer,
+  gate and drill check (wf_df411a9d-329 script). The plan's "claude-opus-5-5-high-fast" was pstack's default,
+  overridden by the user's model policy (Sonnet builds, Fable gates). Trace rows carry no model field.
+- Format: tests/dags/test_reprocess_selection.py was not ruff-formatted (CI would fail); formatted by the lead.
+- The drill's "2 distinct hashes" on core.quake_event 2024-02-23 is the M5 D7b tombstone refetch (new input), noted
+  in the drill file with the partition_hash rows.
