@@ -6,7 +6,7 @@ and no row reaches readers before its audit passes. Everything below is the smal
 
 Flow per `ds`: task `land` (API -> `data/raw/<source>/<ds>.<sha8>.json.gz`) then task `load` (lock -> stage ->
 audit -> publish -> hash -> unlock). Every `load` writes `ops.run_log`, `ops.partition_hash` and, on failure,
-`ops.alert`. Replay runs `load` alone: no API call.
+`ops.alert`. Replay runs both tasks, but `land` only adopts files from disk and never fetches (R22).
 
 ## Grain and keys
 
@@ -31,8 +31,8 @@ audit -> publish -> hash -> unlock). Every `load` writes `ops.run_log`, `ops.par
 - `row_sha256` (R9) is defined once: `sha256(convert_to(ops.quake_row_text(<10 persisted fields>), 'UTF8'))`,
   computed in the stage insert. `updated_ms` and `row_sha256` are NOT NULL; a feature without `id` or
   `properties.updated` is rejected before dedup.
-- `core.quake_event.ds` is the origin date. USGS deletions are not applied (the query has no delete signal).
-  Core and mart tables hold no load metadata: lineage is in `ops`. No personal data in any source.
+- `core.quake_event.ds` is the origin date. USGS deletions are applied as tombstones (R20, migration 003): the
+  query sends `includedeleted=true` and a deleted event is stored with status `deleted`. Core and mart tables hold no load metadata: lineage is in `ops`. No personal data in any source.
 
 ## Write paths
 
@@ -53,8 +53,8 @@ A killed worker drops the connection and the lock with it.
 | daily_marts | `(3, yyyymmdd)`, then `(1, yyyymmdd)`, then `(2, 0)` (R10) | sha256 of the weather and quake partition hashes of `ds` |
 
 Steps inside the lock:
-1. **Stage**: `delete from stage.X where ds = :ds`, then insert parsed rows from every input file. Parse and
-   cast failures are counted as rejected, never silently nulled.
+1. **Stage**: `delete from stage.X where ds = :ds`, then insert parsed rows from every input file. Any quake
+   feature that fails parsing fails the day (R19); nothing is silently nulled.
 2. **Audit**: each `dq/` check is SQL returning violating rows of `stage.X where ds = :ds`. Any row fails the
    audit: commit `ops.alert` (check, count) and `ops.run_log` status `audit_failed`, fail the task. Core stays
    on its last published version; stage keeps the rejected candidate for diagnosis.
@@ -163,8 +163,8 @@ Volume is monitor-only (R12): `obskit` alerts when a quake day is 0 or above 3x 
 blocks publish; a zero-event quake day publishes (and the quake mart has no row for it).
 
 `ops.run_log` invariant (R7): `rows_read = rows_written + rows_rejected + rows_collapsed` (check constraint).
-`rows_read` = rows in the input files (core rows for marts); `rows_rejected` = parse failures, or every row on
-`audit_failed`; `rows_collapsed` = rows merged away by dedup or aggregation (quake duplicates, 240 -> 10 for the
+`rows_read` = rows in the input files (core rows for marts); `rows_rejected` = every row on
+`audit_failed` (a parse failure fails the day before any count is recorded, R19); `rows_collapsed` = rows merged away by dedup or aggregation (quake duplicates, 240 -> 10 for the
 weather mart); `rows_written` = rows submitted to publish (for MERGE this includes revisions that turn into no-ops).
 
 ## Failure table
@@ -177,7 +177,7 @@ weather mart); `rows_written` = rows submitted to publish (for MERGE this includ
 | Crash after publish commit, before task success | Airflow retry | none | retry republishes; same hash |
 | API error, 429 or timeout | HTTP status | that `ds` only | `land` retries with backoff; nothing written |
 | Empty or partial weather day | `completeness` audit | that `ds` stays on last published version | alert; refetch after the source fills in |
-| Corrupt raw file | sha256 mismatch on read | that `ds` | alert; operator refetches (a new content-addressed file) |
+| Bad raw file (corrupt, or file missing while its ledger row stays) | `RawIntegrityError` on read: failed `ops.run_log` row, `run_failed` alert | that `ds`, on every rerun, because raw is append-only and load reads every file of the day (D2-D5, D1) | delete its `raw.landed_file` row and the file, then `--refetch` (recovery not drilled). The failed row has zero counts and no digest; the reject count is only in the alert (D2-D5) |
 | Audit failure | `ops.alert` names table and check | that `ds` held; marts wait | fix, rerun the `ds`; planner enqueues marts |
 | Revised quake event | newer `updated_ms` | event's old and new origin day, their mart days | MERGE updates; touched days rehashed; marts rerun |
 | Older revision replayed | `(updated_ms, row_sha256)` not greater | none | MERGE no-op |
@@ -228,9 +228,17 @@ start (~10-20 s, inferred) dominates `daily_marts`: 91 days / 2 parallel x ~20 s
 - **Interval mappers for rollups and rolling windows.** No such table exists. Lifts with the first monthly mart.
 - **Watermarks and automatic restatement of late data.** Weather days are closed when the audit passes; quake
   revisions after the day are picked up only by an explicit refetch backfill.
+- **Automatic lookback for quake revisions and the ERA5 lag.** The project replays a fixed Q1 2024 window with the
+  DAGs paused (`00-audit-plan.md`). Option if live daily runs are wanted: one `land(ds-7, refetch=True)` plus load
+  per run (plan figure, not built or measured).
+- **A city added later.** `core.city` changes only by a migration, and weather days already loaded need a
+  full-range `--refetch` (`00-audit-plan.md`, T7).
+- **A result-cap fallback for USGS.** The 20000 cap is an HTTP 400, not a truncation: a live year-wide query got
+  `25076 matching events exceeds search limit of 20000` and the task fails loudly; daily windows hold 40-176
+  events (`audit.json`, usgs-20000-cap-is-loud-not-silent).
 - **Partition leases table, Airflow pools, priority weights.** Advisory locks and `max_active_runs` cover a
   single-laptop deployment with no production load to protect.
-- **Postgres table partitioning, batched 30-day Spark jobs, SCD2 for quakes, USGS delete handling, roles per
+- **Postgres table partitioning, batched 30-day Spark jobs, SCD2 for quakes, roles per
   layer, OpenLineage.** Each costs code for a load this size does not need.
 
 Ruling R16 (lead, after revision): a quake partition depends on every landed quake file (global lock, rehash of
@@ -246,9 +254,33 @@ A replay from an empty core must truncate `ops.applied_file` too (runbook). Comm
 
 Ruling R18 (lead): a weather day landed while ERA5 still had nulls is recovered by an explicit refetch
 (`land_weather(..., refetch=True)`, DAG param `refetch`, `backfill.py --refetch`). Raw stays append-only and
-content-addressed: every version is kept. Load reads the most recently landed weather file of the day
+content-addressed: every version is kept. Open-Meteo bytes differ on every call, and only in `generationtime_ms` (10 of 10 paths
+between two calls 3 s apart, hourly values equal; D3b), so every weather refetch lands a new file: core and the
+partition hash are unchanged and `input_sha256` changes (tests
+`test_weather_refetch_differing_only_in_generationtime_keeps_the_partition_hash`, commit `90a7fe1`). USGS
+`metadata.generated` was identical across two calls 3 s apart (D3a), so a quake refetch of an unchanged day is
+byte-identical there. Load reads the most recently landed weather file of the day
 (`landed_at desc`, `sha256 collate "C" desc` as tie-break) and its sha256 stays the input digest, so a replay of
-the same raw set publishes the same hash, and a refetch that returns identical bytes lands nothing new.
+the same raw set publishes the same hash, and a refetch that returns identical bytes lands nothing new (weather: only if the envelope matched).
 `landed_at` is set once at landing and only orders versions; it never filters data. Limit: if `raw.landed_file`
 is lost and rebuilt by `adopt` from disk, `landed_at` follows file-name order, so a day with two weather files
 then picks by name, not by landing order. Lifts with a landing sequence kept on disk, not only in the table.
+
+Ruling R19 (lead; reverses "cast failures counted as rejected"; commit `0fb4d04`): any quake feature that fails
+parsing fails the day through the existing failure path (run_failed alert, failed run_log row, core held). The
+rejected id is logged. Reason: the user's rule "we should not avoid data"; live cost is nil (0 rejects in 185
+published quake runs). Drill D5: core unchanged, one `run_failed` alert, failed row (`D2-D5-fault-injection.md`).
+
+Ruling R20 (lead; reverses "USGS deletions not applied"; commit `c723bea`, migration `003_quake_deleted.sql`):
+fetch with `includedeleted=true`; a deleted event arrives as a newer revision with status "deleted", newer-wins
+MERGE applies it, and marts and checks count only non-deleted events. Built after the live check. D7b: a Q1 2024
+refetch added 38 tombstones on 28 days (none of them in core before, 12 with magnitude 4 or more), core +38 rows,
+`mart.quake_daily` byte-identical (`D7b-airflow-refetch.md`).
+
+Ruling R21 (lead; commit `90a7fe1` for the test): raw keeps the exact API bytes, no canonicalisation. Determinism
+is proven on core rows and partition hashes; the APIs differ per call only in `generationtime_ms` (Open-Meteo)
+and, per the ruling, `metadata.generated`; D3 showed the latter identical across two calls 3 s apart.
+
+Ruling R22 (lead; commit `d6c3668`): a replay run lands from disk only (adopt) and fails if a raw file is missing;
+it never fetches. A missing file fails closed in both ledger states (D1): file gone with its ledger row kept gives
+`RawIntegrityError ... unreadable` from the load; no ledger row gives the R22 error from `land`.

@@ -46,14 +46,19 @@ How `backfill.py` steps:
 ```
 uv run python scripts/backfill.py --dag weather_hourly --from <d1> --to <d2> --reprocess completed
 ```
-Land finds the existing raw file and calls no API. Each pass adds one `ops.partition_hash` row per table x ds;
+`land` finds the existing raw file and calls no API; a day with no raw file is fetched, so use `--replay` to forbid
+that. Each pass adds one `ops.partition_hash` row per table x ds;
 the hash must equal the earlier ones.
 
 ## Replay (rebuild from landed raw files only)
 ```
-uv run python scripts/backfill.py --dag weather_hourly --from <d1> --to <d2> --replay --reprocess completed
+uv run python scripts/backfill.py --dag weather_hourly --from <d1> --to <d2> --replay
 ```
-`land` is skipped (task state `skipped`); load reads `raw.landed_file`. Replay into an emptied core: also
+`--replay` and `--refetch` imply `--reprocess completed` (T9, commit `71d4f5a`, on main; without it a fully
+backfilled range lists 0 runs: D7a, D7b). `land` ends `success` (about 0.2 s per run, D7a): it adopts the files on
+disk into `raw.landed_file` and never fetches. A missing file fails closed (R22, D1): no ledger row gives the R22
+error from `land`; a ledger row whose file is gone gives `RawIntegrityError ... unreadable` from the load, a failed
+`ops.run_log` row and a `run_failed` alert, and core is untouched. Replay into an emptied core: also
 `truncate ops.applied_file`, or the quake input digest (sha256 over every applied usgs file, R17) names files the
 new core has not applied yet, and partition hashes are filed under the wrong input. A replay from raw brings back
 anything erased from core but not from raw.
@@ -62,7 +67,7 @@ anything erased from core but not from raw.
 A weather day landed while ERA5 still had gaps carries nulls, and every load of it fails audit
 (`ops.alert`: `stage.weather_hourly:not_null=240`) while core keeps its prior state. Once the archive has the day:
 ```
-uv run python scripts/backfill.py --dag weather_hourly --from <d1> --to <d2> --refetch --reprocess failed
+uv run python scripts/backfill.py --dag weather_hourly --from <d1> --to <d2> --refetch
 ```
 `land` calls the API again and lands the answer beside the old file; raw is append-only and nothing is deleted.
 Load reads the most recently landed weather file of the day (`raw.landed_file.landed_at`, then sha256). Bytes
@@ -70,7 +75,48 @@ identical to a landed file land nothing, so the day stays as it was. Before: `se
 raw.landed_file where source = 'open_meteo' and ds between '<d1>' and '<d2>'`. After: each day's last
 `ops.run_log` row is `published` with `input_sha256` = the newest file's sha256, and a later plain rerun logs
 the same hash. For quakes `--refetch` lands the current USGS answer as one more file; load merges all (R16).
-`--refetch` with `--replay` is refused (exit 2).
+`--refetch` with `--replay` is refused (exit 2). A refetch of a range Airflow already backfilled needs
+`--reprocess completed`, which `--refetch` now implies; the old `--reprocess failed` form listed 0 runs (D7b). Every
+Open-Meteo refetch lands a new file, because the bytes differ in `generationtime_ms`; core and the partition hash
+do not change, `input_sha256` does (D3b, D7b).
+
+### ERA5 lag
+A weather day that failed `not_null` is recovered by the refetch above once the archive has it. The plan's rule:
+refetch weather days older than 6 days that failed `not_null` (`00-audit-plan.md`, T7; the 6 days is the plan's
+figure, the archive lag itself is unverified).
+
+### Weekly quake revision refetch
+Quake revisions after the day are not picked up automatically. Per the plan, refetch the last 30 days weekly
+(`00-audit-plan.md`, T7):
+```
+uv run python scripts/backfill.py --dag quake_events --from <today-30> --to <today-1> --refetch
+```
+Deleted events arrive as `deleted` tombstones (R20; Q1 2024: 38, D7b); marts count live events only. The USGS 20000
+cap is an HTTP 400, not a truncation: keep windows daily.
+
+### Bad raw file
+A bad raw file fails its day on every rerun, because raw is append-only and load reads every file of the day
+(D2-D5). Recovery, not yet drilled: delete the `raw.landed_file` row and the file, then run the refetch above for
+that day. Check with `select * from ops.alert order by alert_id desc limit 5`: the failed `ops.run_log` row has
+zero counts, so the reject count is only in the alert detail (D2-D5).
+
+### Offline replay (network cut, from D7a)
+Cut: `docker network create --internal replay_offline_net`; for each of postgres, airflow-apiserver,
+airflow-scheduler, airflow-dag-processor: `docker network connect --alias <service> replay_offline_net
+replay-engine-<service>-1`, then `docker network disconnect replay-engine_default replay-engine-<service>-1`.
+Switching networks breaks the scheduler's and dag-processor's Postgres connections: restart exactly those two with
+`docker restart` after the cut and again after the restore, while no backfill runs, then probe (archive host must
+fail name resolution; api-server health 200; postgres `select 1`). Never run `docker compose up` while the services
+are off the default network: its one-shot services `warehouse-migrate` and `airflow-init` cannot resolve `postgres`
+and `warehouse-migrate` exits 1 (D7a). Run `backfill.py --replay` (all four steps in D7a, one at a time), then
+restore in reverse: connect each to `replay-engine_default` with its alias, disconnect `replay_offline_net`, `docker
+network rm replay_offline_net`, restart the scheduler and dag-processor. Expected: `7 success, 0 failed []` per
+step, snapshot hashes and `raw.landed_file` count (186) unchanged.
+
+## Raw backup
+Raw is not in git. Back up `data/raw` together with `pg_dump -t raw.landed_file` (`00-audit-plan.md`, T7). A restored
+`data/raw` without the table is rebuilt by `adopt`; with it, `RawStore.read` re-verifies each sha256 (D4: 186 of 186
+files).
 
 ## Resume after a crash
 If the scheduler dies mid-backfill, `backfill.py` exits 3. Bring the stack back:
