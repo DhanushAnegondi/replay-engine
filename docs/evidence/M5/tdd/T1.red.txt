@@ -1,0 +1,25 @@
+store = <replay.raw.RawStore object at 0x7d4efc41ec00>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7d4efc41eab0>
+
+    def test_a_200_html_body_lands_nothing_and_the_retry_lands_the_real_body(db, store, monkeypatch):
+        monkeypatch.setattr(sources, "fetch_quakes", lambda ds: b"<html>maintenance</html>")
+>       with pytest.raises(ValueError):
+E       Failed: DID NOT RAISE ValueError
+
+tests/integration/test_jobs.py:163: Failed
+_______________ test_a_200_error_body_for_weather_lands_nothing ________________
+
+db = <psycopg.Connection [IDLE] (host=localhost port=5433 user=postgres database=warehouse_test_567913) at 0x7d4efc41ca70>
+store = <replay.raw.RawStore object at 0x7d4efc41c1a0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7d4efc41c050>
+
+    def test_a_200_error_body_for_weather_lands_nothing(db, store, monkeypatch):
+        monkeypatch.setattr(sources, "fetch_weather", lambda ds, cities: b'{"error":false}')
+>       with pytest.raises(ValueError):
+E       Failed: DID NOT RAISE ValueError
+
+tests/integration/test_jobs.py:175: Failed
+=========================== short test summary info ============================
+FAILED tests/integration/test_jobs.py::test_a_200_html_body_lands_nothing_and_the_retry_lands_the_real_body
+FAILED tests/integration/test_jobs.py::test_a_200_error_body_for_weather_lands_nothing
+2 failed, 17 deselected in 0.97s

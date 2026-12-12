@@ -138,21 +138,35 @@ def input_digest(shas: list[str]) -> str:
 
 
 def _land(
-    store: RawStore, source: str, ds: date, fetch: Callable[[], bytes], refetch: bool
+    store: RawStore,
+    source: str,
+    ds: date,
+    fetch: Callable[[], bytes],
+    refetch: bool,
+    check: Callable[[bytes], object],
 ) -> list[LandedFile]:
     store.adopt(source, ds)
     if refetch or not store.files(source, ds):
-        store.land(source, ds, fetch())
+        payload = fetch()
+        check(payload)
+        store.land(source, ds, payload)
     return store.files(source, ds)
 
 
 def land_weather(store: RawStore, ds: date, refetch: bool = False) -> list[LandedFile]:
     cities = store.conn.execute("select latitude, longitude from core.city order by city_id").fetchall()
-    return _land(store, "open_meteo", ds, lambda: sources.fetch_weather(ds, cities), refetch)
+    return _land(
+        store,
+        "open_meteo",
+        ds,
+        lambda: sources.fetch_weather(ds, cities),
+        refetch,
+        lambda payload: parse_weather(payload, range(len(cities))),
+    )
 
 
 def land_quakes(store: RawStore, ds: date, refetch: bool = False) -> list[LandedFile]:
-    return _land(store, "usgs", ds, lambda: sources.fetch_quakes(ds), refetch)
+    return _land(store, "usgs", ds, lambda: sources.fetch_quakes(ds), refetch, parse_quakes)
 
 
 def _columns(names: tuple[str, ...]) -> sql.Composable:

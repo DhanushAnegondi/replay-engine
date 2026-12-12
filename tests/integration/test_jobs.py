@@ -158,6 +158,26 @@ def test_landing_adopts_an_unregistered_file_instead_of_fetching(db, store, monk
     assert land_weather(store, DS) == [landed]
 
 
+def test_a_200_html_body_lands_nothing_and_the_retry_lands_the_real_body(db, store, monkeypatch):
+    monkeypatch.setattr(sources, "fetch_quakes", lambda ds: b"<html>maintenance</html>")
+    with pytest.raises(ValueError):
+        land_quakes(store, DS)
+    assert store.files("usgs", DS) == []
+    assert list((store.root / "usgs").glob("*.json.gz")) == []
+    monkeypatch.setattr(sources, "fetch_quakes", lambda ds: QUAKES)
+    assert len(land_quakes(store, DS)) == 1
+    QuakeJob(store.root).run(db, DS, "r1", 1)
+    assert run_log(db, "quake_events") == [("r1", "published", 66, 66, 0, 0)]
+
+
+def test_a_200_error_body_for_weather_lands_nothing(db, store, monkeypatch):
+    monkeypatch.setattr(sources, "fetch_weather", lambda ds, cities: b'{"error":false}')
+    with pytest.raises(ValueError):
+        land_weather(store, DS)
+    assert store.files("open_meteo", DS) == []
+    assert list((store.root / "open_meteo").glob("*.json.gz")) == []
+
+
 def test_quake_refetch_lands_a_second_file_for_the_day(db, store, monkeypatch):
     revised = fixture_features()
     revised[0]["properties"]["updated"] += 1000
