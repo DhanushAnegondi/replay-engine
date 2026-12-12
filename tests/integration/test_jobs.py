@@ -374,6 +374,26 @@ def test_quake_run_log_counts_collapsed_duplicates(db, store):
     assert db.execute("select count(*) from ops.alert").fetchone() == (0,)
 
 
+def test_an_event_at_next_midnight_is_left_to_the_next_day(db, store):
+    midnight = copy.deepcopy(fixture_features()[0])
+    midnight["id"] = "us_midnight"
+    midnight["properties"]["time"] = epoch_ms(2024, 1, 16)
+    store.land("usgs", DS, collection(*fixture_features(), midnight))
+    store.land("usgs", NEXT_DS, collection(midnight))
+
+    QuakeJob(store.root).run(db, DS, "r1", 1)
+    QuakeJob(store.root).run(db, NEXT_DS, "r2", 1)
+
+    assert run_log(db, "quake_events") == [
+        ("r1", "published", 67, 66, 0, 1),
+        ("r2", "published", 1, 1, 0, 0),
+    ]
+    assert db.execute("select count(*) from core.quake_event where event_id = 'us_midnight'").fetchone() == (1,)
+    assert db.execute(
+        "select ds, count(*) from core.quake_event group by ds order by ds"
+    ).fetchall() == [(DS, 66), (NEXT_DS, 1)]
+
+
 def test_one_malformed_quake_feature_fails_the_day_and_keeps_the_published_day(db, store):
     job = QuakeJob(store.root)
     store.land("usgs", DS, QUAKES)

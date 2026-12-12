@@ -3,7 +3,7 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 import psycopg
@@ -328,11 +328,13 @@ class QuakeJob(PartitionJob):
             raise RuntimeError(f"quakes {ds}: no landed file")
         conn.execute("delete from stage.quake_event where ds = %s", (ds,))
         read = rejected = 0
+        end = datetime.combine(ds + timedelta(days=1), time())
         for landed in files:
             payload = store.read(landed)
             rows, bad = parse_quakes(payload)
             read += len(json.loads(payload)["features"])
             rejected += bad
+            rows = [r for r in rows if not (r.origin_ts_utc and r.origin_ts_utc >= end)]
             _stage_rows(conn, "quake_event", QUAKE_COLUMNS, ds, rows)
         if rejected:
             raise ValueError(
