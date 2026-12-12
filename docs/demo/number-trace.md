@@ -101,7 +101,7 @@ Revision: 63217ab, 2026-12-12.
 | exit 2 | `scripts/backfill.py:159` | return 2 |
 | exit 3 | `scripts/backfill.py:27` | SystemExit(3) |
 | 78 passed | `docs/demo/test-output.md:10` | 78 passed |
-| 82 passed | `docs/demo/test-output.md:16` | 82 passed |
+| 83 passed | `docs/demo/test-output.md:16` | 83 passed |
 | 11 passed | `docs/demo/test-output.md:20` | 11 passed |
 | 3 passed | `docs/demo/test-output.md:29` | 3 passed |
 | 0.98 s | `docs/demo/test-output.md:10` | 0.98s |
@@ -132,7 +132,7 @@ Revision: 63217ab, 2026-12-12.
 | 172 lines | ``wc -l scripts/backfill.py`` | 172 |
 | 5 lines | ``wc -l sql/migrations/002_applied_file.sql`` | 5 |
 | 8 sent back | `ledger/governance.md:6,7,8,9,10,11,12,13` | \| SEND-BACK \| |
-| 174 tests | `docs/demo/test-output.md:10,16,20,29` | 78 + 82 + 11 + 3 = 174 |
+| 175 tests | `docs/demo/test-output.md:10,16,21,32` | 78 + 83 + 11 + 3 = 175 |
 | 93 runs / 2 failed scheduled / ~20 s marts | `docs/img/airflow-weather-hourly-runs.png, docs/img/airflow-daily-marts-runs.png` | read from the screenshots (opened and checked) |
 | 2026-12-11 22:53 (0868f14) | `git show -s --format=%ad 0868f14` | 2026-12-11 22:53 |
 | 2026-12-11 22:55 (464e3c1) | `git show -s --format=%ad 464e3c1` | 2026-12-11 22:55 |

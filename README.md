@@ -39,7 +39,6 @@ Known issues, all open:
 
 | Issue | Effect | Workaround |
 |---|---|---|
-| The quake volume monitor can raise after a successful publish | The task is marked failed although the data is published | Airflow retries the task (2 retries). The retry reruns the whole load and republishes the same core rows and partition hash, because the newer-wins `MERGE` is idempotent. It also writes one more `published` row to `ops.run_log` and one new `ops.partition_hash` row for the run's day under the new try number. If the monitor error repeats on every try, the task ends failed with the data published ([governance.md](ledger/governance.md)) |
 | R18: if `raw.landed_file` is rebuilt by `adopt` from disk, `landed_at` follows file-name order | A day with two weather files may pick by name, not by landing order | Keep `raw.landed_file`. Lifts with a landing sequence kept on disk ([design.md](docs/design.md), R18) |
 | Live scheduled runs for 2026-12-10 and 2026-12-11 ended `audit_failed` | ERA5 has a lag of about 5 days, so those days are null and the `not_null` audit blocked them. Marts refused to build | Recover with `--refetch` once the archive has the day ([runbook](docs/runbook.md)). The audit gate working as designed, kept as evidence ([02-backfill.md](docs/evidence/M3.1/02-backfill.md)) |
 | `WAREHOUSE_DSN` set on the host with the compose hostname (`postgres`) crashes `backfill.py` | The upstream-gate query cannot resolve the name | Unset it on the host. The script then reads the warehouse through `docker compose exec`. Reported by the lead; no capture is filed |
@@ -227,6 +226,7 @@ The design lists 14 failures ([design.md](docs/design.md), failure table). This 
 | Crash after publish, before task success | The retry republishes the same hash | No dedicated test. Covered only by the rerun test above |
 | Empty or all-null weather day | The audit fails, an alert is written, the published day stays | `test_an_empty_weather_day_fails_the_audit_alerts_and_keeps_the_published_day` ([test_drills.py:173](tests/integration/test_drills.py)); live: 2026-12-10, `not_null = 240` ([02-backfill.md](docs/evidence/M3.1/02-backfill.md)) |
 | Empty quake day | It publishes and only raises a volume alert | `test_an_empty_quake_day_publishes_and_only_raises_a_volume_alert` ([test_jobs.py:309](tests/integration/test_jobs.py)) |
+| Volume monitor errors after a quake publish | The run stays `published`; the error is logged, not raised | `test_a_monitor_error_after_publish_is_logged_and_the_published_run_stands` ([test_jobs.py](tests/integration/test_jobs.py)) |
 | Corrupt raw file | The run is logged `failed`, alerted and re-raised | `test_a_corrupt_raw_file_logs_a_failed_run_alerts_and_reraises` ([test_jobs.py:120](tests/integration/test_jobs.py)) |
 | Audit failure | `core` stays; alert and `audit_failed` run_log row | `test_audit_failure_keeps_the_published_day_alerts_and_logs` ([test_jobs.py:96](tests/integration/test_jobs.py)) |
 | Revised quake event | The newer revision wins in either order; touched days are rehashed | `test_quake_newer_revision_wins_in_any_order_and_touched_days_are_rehashed` ([test_jobs.py:240](tests/integration/test_jobs.py)) |
@@ -439,19 +439,19 @@ under `data/` and the Postgres volume are not in git, so a fresh clone must run 
 
 | Command | Runs | Result at this revision |
 |---|---|---|
-| `uv run pytest tests/unit -q` | Planner, backfill script, hashes, parsers, raw, sources, obskit | 78 passed in 0.98 s |
-| `make test-int` | Integration tests against a test database on the compose Postgres: jobs, drills, dq, raw, migrate, schema, obskit | 82 passed in 7.05 s |
-| `docker compose exec -T airflow-scheduler python -m pytest /opt/airflow/tests/dags -q` | DAG integrity: imports, schedule, retries, alert callback, `land` and `load` rules | 11 passed in 2.51 s |
-| `make test-spark` | The Spark mart job, in the Airflow container | 3 passed in 13.20 s |
-| `make check` | `ruff check` and the unit tests | Not rerun for this README |
+| `uv run pytest tests/unit -q` | Planner, backfill script, hashes, parsers, raw, sources, obskit | 78 passed in 0.60 s |
+| `make test-int` | Integration tests against a test database on the compose Postgres: jobs, drills, dq, raw, migrate, schema, obskit | 83 passed in 6.78 s |
+| `make test-dags` | DAG integrity: imports, schedule, retries, alert callback, `land` and `load` rules | 11 passed in 2.37 s |
+| `make test-spark` | The Spark mart job, in the Airflow container | 3 passed in 11.41 s |
+| `make check` | `ruff check` and the unit tests | All checks passed; 78 passed |
 
-Total: 174 tests. Real output: [docs/demo/test-output.md](docs/demo/test-output.md). CI ([ci.yml](.github/workflows/ci.yml))
+Total: 175 tests. Real output: [docs/demo/test-output.md](docs/demo/test-output.md). CI ([ci.yml](.github/workflows/ci.yml))
 runs the same four suites (`tests/dags` since commit `a149df3`) with actions pinned to commit SHAs, and has never run on GitHub.
 
 ## How it was built
 
 Claude Code agents built it, one milestone at a time, each with a named owner agent, a skill list, a model and a reviewer
-([PLAN.md](PLAN.md)). A governor agent audited the M0.2 to M3.1 handoffs against that table in two gates (M0, and M1 to M3.1). M3.2, M4 and the review-fix commits have no governor audit, and the final governor gate is still pending ([STATE](ledger/STATE.md)). A tracer agent kept the run table up to M3.1. Recorded deviations include M1.1b on Opus, not Sonnet; the waived retroactive RED runs for M1.2, M1.3 and M2.2; and the M2.3 fold, which was not accepted, after which pipeline-tester added the missing crash-resume and empty-weather-day drills (`b3bce38`) ([governance.md](ledger/governance.md)). The
+([PLAN.md](PLAN.md)). A governor agent audited the M0.2 to M3.1 handoffs against that table in two gates (M0, and M1 to M3.1). The final governor gate (Fable) audited everything after that, including M3.2, M4 and the review-fix commits, and ruled ACCEPT WITH CONDITIONS: one green CI run on GitHub, and an automated test of Airflow's own `--reprocess failed` selection ([governance.md](ledger/governance.md), Final gate). Every Sol and Neon review is filed verbatim in [ledger/reviews/](ledger/reviews/). A tracer agent kept the run table up to M3.1. Recorded deviations include M1.1b on Opus, not Sonnet; the waived retroactive RED runs for M1.2, M1.3 and M2.2; and the M2.3 fold, which was not accepted, after which pipeline-tester added the missing crash-resume and empty-weather-day drills (`b3bce38`) ([governance.md](ledger/governance.md)). The
 project memory is in [ledger/](ledger/): [STATE](ledger/STATE.md), [governance](ledger/governance.md),
 [lessons](ledger/lessons.md) (L-001 to L-016), [agent runs](ledger/agent-runs.md) and [handoffs](ledger/handoffs/).
 

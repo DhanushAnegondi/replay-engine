@@ -65,3 +65,40 @@
 - design.md lacked R17 (README had to call it stale): R17 paragraph added to design.md.
 - Edited hunks re-verified by workflow wf_d7acbc48-cf3 (reproduce + refute per hunk) before commit.
 - Re-verify wf_d7acbc48-cf3 (55 agents): 15 residual errors in the new text, all applied (exact-match); mart timing now cites committed evidence 08-mart-task-durations.md. Lead final: links 0 missing; unit 78, integration 82, dags 11, spark 3; ruff, actionlint clean.
+
+## Final gate (governor, Fable, 2026-12-12, run_id 2026-12-12-final-gate, at e2228c1)
+Verdict: **ACCEPT WITH CONDITIONS**. Skills: verification-gate, agent-contract via Skill (trace L2119-2120).
+
+| Date | Milestone | Agent | Verdict | Violations | Evidence command |
+|---|---|---|---|---|---|
+| 2026-12-12 | Final gate | governor | ACCEPT WITH CONDITIONS | PLAN 6 not met (no GitHub run, user action); PLAN 4 partly (killed-backfill test is job level, Airflow `--reprocess failed` selection untested); reviewer reports from Sol/Neon filed as lead rulings only, not verbatim; M4.2 ran three verify rounds against PLAN's "one verify round per milestone". | `psql ... -f - < docs/evidence/M3.1/checks.sql` exit 0; unit 78, integration 82, dags 11, spark 3 passed; ruff + actionlint exit 0 |
+
+PLAN expected results (each rerun by the governor at this revision):
+1. MET. `docker compose ps`: postgres:17.12 + 3 Airflow 3.4.1 services healthy (plus one-shot init and migrate); container reports pyspark 4.3.0, airflow 3.4.1; LocalExecutor (docker-compose.yml:5). Not re-proven: a cold `docker compose up` from nothing.
+2. MET. Airflow `dag_run`: 91 backfill runs in state success for each of the three DAGs.
+3. MET, bounded. checks.sql: mismatch 0, 91/91 days one hash in all four tables, weather passes 5-11, quake 2-3; snapshot.sql: 21,840 / 6,328 / 910 / 91 and the four hashes equal 03-rerun.md:26-28 and README:63. Bounds stand as ruled at M3.1 (hash of business-column text; replay "zero API calls" inferred; replay into a populated core, weather + marts only; oracle is a sample of 6/910 city-days and 3/91 quake days, oracle.md:4-7,46). README:18-33 carries all of them.
+4. PARTLY. Five drills are tests and pass (test_jobs.py:82, :96, :240, :309; test_drills.py:108, :139, :173). "Killed backfill resumes only unfinished days" is proven at job level only; the test picks the unfinished day itself, Airflow's own selection has no automated test (README:235 says so).
+5. MET. All three DAGs set `task_failure_alert` (dags/*.py:20-21); jobs.py:11-12, :228, :335 use dqkit and obskit; DQ_CHECKS_PATH from env (config.py:25); ops.alert holds 16 rows; webhook optional (obskit/core.py:85).
+6. NOT MET. No origin/main, the repo does not exist. Local stand-in only: actionlint exit 0, and the four suites the workflow runs pass locally. This cannot be closed by any agent; it stays NOT MET until one green run on GitHub. README:34, :207 state it plainly.
+7. MET. README has the stack diagram, five figures, evidence links, demo transcript, whiteboard page and two screenshots. Stale after this gate: README:454 says the final gate is pending.
+
+Send-backs from gate M1-M3: all closed. Reviewer dispatches in trace L527 (Sol code review), L528 (Neon data review), L529 (pipeline-tester, skills L530-533); M0.3 review at L156. Fixes b6ffcb0, 0f37108, b3bce38, b5074ec, 9cb774d are in main and the suites pass on them. RED waivers for M1.2, M1.3, M2.2 stay recorded deviations, disclosed at README:264. Weakness: Sol and Neon ran outside the trace, so "the reviewer ran" rests on the dispatch row plus the lead's rulings; no verbatim reviewer report is filed (agent-contract rule 16).
+
+M3.2 / M4: oracle dispatched L476, oracle.py imports stdlib only, PASS. M4.1: stack-diagram + diagram-design loaded L314-315 and again for the fixes L721-722 (fig-5: diagram-design only, L484); design-reviewer Neon L675; fixes 63217ab. M4.2: results-capture, whiteboard, verification-gate L678-680; technical-writing, show-me-your-work by Read L691-692; fact-checker Neon L787; workflows L788 and L1619.
+
+Non-goals: no Iceberg, dbt, Kafka, K8s, Terraform, Celery, GE or Soda in code, compose or dependencies (grep empty). Over-engineering: none in code (about 4,000 lines with tests). Process: 160 workflow agents on one README broke "one verify round per milestone"; do not repeat. README could lose the "How it was built" audit narrative and shorten the postmortem; optional.
+
+README spot-check, 8 of 8 match: snapshot hash d747c0ff... and 21,840 rows; 6,328 events at 40-176 a day; raw.landed_file 186; demo passes 11/10/10 with one hash; 482 mart task instances, 2 failed, mean 19.7 s, 10.4-24.8 s; 93 runs per DAG (91 backfill + 2 scheduled); 174 tests (78+82+11+3); module line counts and 8 dq files, 002 migration 5 lines. Note: "466 published rows" is true of 06-final.md; the live count is now 481 after the smoke and the demo.
+
+Open items: (user) create the GitHub repo so the lead can push and one CI run exists; (lead) after the push record the run URL and flip README:34, :207, :454; (lead) file the Sol and Neon reports verbatim, or mark them unavailable; (lead, later) a test for Airflow `--reprocess failed` selection, and the quake volume monitor raising after publish.
+
+## Lead response to the final gate (2026-12-12)
+- Sol and Neon reports: filed verbatim in ledger/reviews/ (8 files, copied from the session transcript).
+- Quake volume monitor raising after publish: FIXED e88c144 (logged, not raised), RED OperationalError -> GREEN;
+  known-issue row removed from the README, failure-mode row added with the test.
+- README final-gate line updated; test counts regenerated from a real run at e88c144 (unit 78, integration 83, dags 11,
+  spark 3 = 175; make check passed), docs/demo/test-output.md replaced.
+- Still open: user creates the GitHub repo -> lead pushes, records the CI run URL, updates README lines on CI (result 6);
+  automated test of Airflow's own `--reprocess failed` selection (result 4 stays PARTLY).
+- Noted: the 160 workflow agents on the README exceeded PLAN's "one verify round per milestone"; it was the user-enabled
+  ultracode mode. Logged, not repeated without it.
