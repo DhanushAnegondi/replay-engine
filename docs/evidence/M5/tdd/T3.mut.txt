@@ -1,0 +1,45 @@
+.F                                                                       [100%]
+=================================== FAILURES ===================================
+__________ test_replay_with_a_missing_raw_file_fails_without_fetching __________
+
+db = <psycopg.Connection [IDLE] (host=localhost port=5433 user=postgres database=warehouse_test_572480) at 0x7c6a3d061eb0>
+store = <replay.raw.RawStore object at 0x7c6a3d061070>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c6a3d061580>
+
+    def test_replay_with_a_missing_raw_file_fails_without_fetching(db, store, monkeypatch):
+        monkeypatch.setattr(sources, "fetch_weather", lambda ds, cities: WEATHER)
+        monkeypatch.setattr(sources, "fetch_quakes", lambda ds: QUAKES)
+        land_weather(store, DS)
+        land_quakes(store, DS)
+        wipe_warehouse_state(db)
+        for path in (store.root / "usgs").glob("2024-01-15.*.json.gz"):
+            path.unlink()
+        offline(monkeypatch)
+    
+        assert len(land_weather(store, DS, replay=True)) == 1
+        with pytest.raises(RuntimeError, match="replay never fetches"):
+>           land_quakes(store, DS, replay=True)
+
+tests/integration/test_jobs.py:196: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+src/replay/jobs.py:171: in land_quakes
+    return _land(store, "usgs", ds, lambda: sources.fetch_quakes(ds), refetch, parse_quakes, replay)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/replay/jobs.py:151: in _land
+    payload = fetch()
+              ^^^^^^^
+src/replay/jobs.py:171: in <lambda>
+    return _land(store, "usgs", ds, lambda: sources.fetch_quakes(ds), refetch, parse_quakes, replay)
+                                            ^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = (datetime.date(2024, 1, 15),), kwargs = {}
+
+    def no_network(*args, **kwargs):
+>       raise AssertionError("network call during replay")
+E       AssertionError: network call during replay
+
+tests/integration/test_jobs.py:40: AssertionError
+=========================== short test summary info ============================
+FAILED tests/integration/test_jobs.py::test_replay_with_a_missing_raw_file_fails_without_fetching
+1 failed, 1 passed, 21 deselected in 0.54s

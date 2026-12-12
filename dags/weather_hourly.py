@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from airflow.sdk import CronDataIntervalTimetable, Param, dag, task
-from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
+from airflow.sdk.exceptions import AirflowFailException
 
 from obskit.airflow_callbacks import task_failure_alert
 from replay.config import Settings
@@ -25,11 +25,14 @@ from replay.raw import RawStore
 def weather_hourly():
     @task
     def land(params=None, data_interval_start=None):
-        if params["replay"]:
-            raise AirflowSkipException("replay: load reads the landed raw files only")
         settings = Settings.from_env()
         with connect(settings.warehouse_dsn) as conn:
-            land_weather(RawStore(settings.raw_path, conn), data_interval_start.date(), params["refetch"])
+            land_weather(
+                RawStore(settings.raw_path, conn),
+                data_interval_start.date(),
+                params["refetch"],
+                replay=params["replay"],
+            )
 
     @task(trigger_rule="none_failed")
     def load(data_interval_start=None, run_id=None, ti=None):

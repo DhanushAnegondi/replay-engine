@@ -150,6 +150,55 @@ def test_replay_reads_only_landed_files_and_rebuilds_the_same_hash(db, store, mo
     assert logged_hashes(db, "core.quake_event", DS) == [quake_hash, quake_hash]
 
 
+def wipe_warehouse_state(conn):
+    tables = conn.execute(
+        "select schemaname || '.' || tablename from pg_tables"
+        " where schemaname in ('raw', 'stage', 'core', 'ops')"
+        " and schemaname || '.' || tablename not in ('core.city', 'ops.schema_migration')"
+    ).fetchall()
+    conn.execute(f"truncate {', '.join(t for (t,) in tables)} restart identity cascade")
+
+
+def test_replay_into_wiped_core_ops_and_registry_rebuilds_the_same_hashes(db, store, monkeypatch):
+    monkeypatch.setattr(sources, "fetch_weather", lambda ds, cities: WEATHER)
+    monkeypatch.setattr(sources, "fetch_quakes", lambda ds: QUAKES)
+    land_weather(store, DS)
+    land_quakes(store, DS)
+    WeatherJob(store.root).run(db, DS, "original", 1)
+    QuakeJob(store.root).run(db, DS, "original", 1)
+    weather_hash = current_hash(db, "weather_hourly_hash", DS)
+    quake_hash = current_hash(db, "quake_event_hash", DS)
+
+    wipe_warehouse_state(db)
+    offline(monkeypatch)
+    land_weather(store, DS, replay=True)
+    land_quakes(store, DS, replay=True)
+    WeatherJob(store.root).run(db, DS, "replay", 1)
+    QuakeJob(store.root).run(db, DS, "replay", 1)
+
+    assert current_hash(db, "weather_hourly_hash", DS) == weather_hash
+    assert current_hash(db, "quake_event_hash", DS) == quake_hash
+    assert db.execute("select count(*) from raw.landed_file").fetchone() == (2,)
+
+
+def test_replay_with_a_missing_raw_file_fails_without_fetching(db, store, monkeypatch):
+    monkeypatch.setattr(sources, "fetch_weather", lambda ds, cities: WEATHER)
+    monkeypatch.setattr(sources, "fetch_quakes", lambda ds: QUAKES)
+    land_weather(store, DS)
+    land_quakes(store, DS)
+    wipe_warehouse_state(db)
+    for path in (store.root / "usgs").glob("2024-01-15.*.json.gz"):
+        path.unlink()
+    offline(monkeypatch)
+
+    assert len(land_weather(store, DS, replay=True)) == 1
+    with pytest.raises(RuntimeError, match="replay never fetches"):
+        land_quakes(store, DS, replay=True)
+    with pytest.raises(RuntimeError, match="replay never fetches"):
+        land_quakes(store, DS, refetch=True, replay=True)
+    assert store.files("usgs", DS) == []
+
+
 def test_landing_adopts_an_unregistered_file_instead_of_fetching(db, store, monkeypatch):
     landed = store.land("open_meteo", DS, WEATHER)
     db.execute("delete from raw.landed_file")

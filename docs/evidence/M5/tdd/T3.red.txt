@@ -1,0 +1,49 @@
+FF                                                                       [100%]
+=================================== FAILURES ===================================
+____ test_replay_into_wiped_core_ops_and_registry_rebuilds_the_same_hashes _____
+
+db = <psycopg.Connection [IDLE] (host=localhost port=5433 user=postgres database=warehouse_test_571831) at 0x7d2c23b14110>
+store = <replay.raw.RawStore object at 0x7d2c23b16870>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7d2c23b16720>
+
+    def test_replay_into_wiped_core_ops_and_registry_rebuilds_the_same_hashes(db, store, monkeypatch):
+        monkeypatch.setattr(sources, "fetch_weather", lambda ds, cities: WEATHER)
+        monkeypatch.setattr(sources, "fetch_quakes", lambda ds: QUAKES)
+        land_weather(store, DS)
+        land_quakes(store, DS)
+        WeatherJob(store.root).run(db, DS, "original", 1)
+        QuakeJob(store.root).run(db, DS, "original", 1)
+        weather_hash = current_hash(db, "weather_hourly_hash", DS)
+        quake_hash = current_hash(db, "quake_event_hash", DS)
+    
+        wipe_warehouse_state(db)
+        offline(monkeypatch)
+>       land_weather(store, DS, replay=True)
+E       TypeError: land_weather() got an unexpected keyword argument 'replay'
+
+tests/integration/test_jobs.py:174: TypeError
+__________ test_replay_with_a_missing_raw_file_fails_without_fetching __________
+
+db = <psycopg.Connection [IDLE] (host=localhost port=5433 user=postgres database=warehouse_test_571831) at 0x7d2c23b4c7d0>
+store = <replay.raw.RawStore object at 0x7d2c23b4ce90>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7d2c23b4c8f0>
+
+    def test_replay_with_a_missing_raw_file_fails_without_fetching(db, store, monkeypatch):
+        monkeypatch.setattr(sources, "fetch_weather", lambda ds, cities: WEATHER)
+        monkeypatch.setattr(sources, "fetch_quakes", lambda ds: QUAKES)
+        land_weather(store, DS)
+        land_quakes(store, DS)
+        wipe_warehouse_state(db)
+        for path in (store.root / "usgs").glob("2024-01-15.*.json.gz"):
+            path.unlink()
+        offline(monkeypatch)
+    
+>       assert len(land_weather(store, DS, replay=True)) == 1
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       TypeError: land_weather() got an unexpected keyword argument 'replay'
+
+tests/integration/test_jobs.py:194: TypeError
+=========================== short test summary info ============================
+FAILED tests/integration/test_jobs.py::test_replay_into_wiped_core_ops_and_registry_rebuilds_the_same_hashes
+FAILED tests/integration/test_jobs.py::test_replay_with_a_missing_raw_file_fails_without_fetching
+2 failed, 21 deselected in 0.51s

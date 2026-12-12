@@ -119,7 +119,7 @@ def parse_args() -> argparse.Namespace:
         default="none",
         help="root DAG only; downstream steps always reprocess completed",
     )
-    parser.add_argument("--replay", action="store_true", help="skip land; load reads landed raw files only")
+    parser.add_argument("--replay", action="store_true", help="land from disk only, never fetch")
     parser.add_argument(
         "--refetch", action="store_true", help="land calls the API again; new bytes land beside the old"
     )

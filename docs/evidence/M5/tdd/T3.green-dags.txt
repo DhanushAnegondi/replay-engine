@@ -1,0 +1,3 @@
+docker compose exec -T airflow-scheduler python -m pytest /opt/airflow/tests/dags -q
+...........                                                              [100%]
+11 passed in 2.25s
