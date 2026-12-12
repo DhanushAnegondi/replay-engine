@@ -61,17 +61,17 @@ pauses all three DAGs. It needs the Q1 2024 backfill already loaded. The capture
 == 2. rerun: uv run python scripts/backfill.py --dag weather_hourly --from 2024-02-10 --to 2024-02-12 --reprocess completed
 weather_hourly 2024-02-10..2024-02-12: 3 success, 0 failed []
 daily_marts 2024-02-10..2024-02-12: 3 success, 0 failed []
-== 4. replay: uv run python scripts/backfill.py --dag weather_hourly --from 2024-02-10 --to 2024-02-12 --replay --reprocess completed
+== 4. replay: uv run python scripts/backfill.py --dag weather_hourly --from 2024-02-10 --to 2024-02-12 --replay
 weather_hourly 2024-02-10..2024-02-12: 3 success, 0 failed []
 daily_marts 2024-02-10..2024-02-12: 3 success, 0 failed []
 == 5. after replay
  core.weather_hourly |             91 | 21840 | d747c0ff284fdc757bc279110f9746c14881e8792542ca73d9121a48cdb63304
 -- rerun_hash_mismatch
 0
--- land task state of the replay runs (airflow metadata): expect skipped
- backfill__2024-02-11T00:00:00+00:00 |         11 | skipped
- backfill__2024-02-12T00:00:00+00:00 |         10 | skipped
- backfill__2024-02-13T00:00:00+00:00 |         10 | skipped
+-- land task state of the replay runs (airflow metadata): expect success (adopted from disk, no API call)
+ backfill__2024-02-11T00:00:00+00:00 |         13 | success
+ backfill__2024-02-12T00:00:00+00:00 |         12 | success
+ backfill__2024-02-13T00:00:00+00:00 |         12 | success
 == 6. pause all DAGs
 daily_marts is_paused=True
 quake_events is_paused=True
@@ -82,31 +82,27 @@ What the full transcript shows:
 
 | Check | Before | After rerun | After replay |
 |---|---|---|---|
-| Passes per day, 2024-02-10 / 11 / 12 | 9 / 8 / 8 | 10 / 9 / 9 | 11 / 10 / 10 |
+| Passes per day, 2024-02-10 / 11 / 12 | 11 / 10 / 10 | 12 / 11 / 11 | 13 / 12 / 12 |
 | Distinct hashes per day | 1 / 1 / 1 | 1 / 1 / 1 | 1 / 1 / 1 |
 | `rerun_hash_mismatch` | 0 | 0 | 0 |
-| `raw.landed_file` rows | 186 | 186 | 186 (280 after the M5 refetches) |
+| `raw.landed_file` rows | 280 | 280 | 280 |
 | Four snapshot hashes | start values | equal to start | equal to start |
 
-Source: [docs/demo/transcript.md](docs/demo/transcript.md). Since M5 (R22) `land` is no longer skipped on a replay: it runs and adopts the file from disk (D7a: 14 `land` task runs (7 weather, 7 quake) ended `success`; the one day logged took 0.06 to 0.16 s per run), so the "expect skipped" step of the script and the screenshots below predate that. The first run of the script is not kept, because its pause
-output was unclear. The script was changed to print `is_paused` per DAG, and this second run is the one filed.
+Source: [docs/demo/transcript.md](docs/demo/transcript.md), the second capture, taken after M5 at revision 19854aa. Since M5 (R22) a replay's `land` does not skip: it adopts the file from disk and ends `success` without an API call, as the last query shows (D7a: 14 `land` task runs (7 weather, 7 quake) ended `success`; the one day logged took 0.06 to 0.16 s per run). The earlier capture, where those `land` tasks were `skipped` and `raw.landed_file` stayed at 186, is replaced. The warehouse start state differs from it (280 files, `core.quake_event` 6366 rows and a new hash after the M5 refetches); the weather and mart hashes are the same. The `raw.landed_file` count is the same before and after the replay, but this demo does not cut the network: the zero-API-call claim rests on the M5 network-cut runs in [Caveats](#caveats).
 
 The step-by-step walkthrough (land, stage, audit, publish, rerun, replay, equal hashes) is a small HTML page:
 [docs/demo/index.html](docs/demo/index.html). GitHub does not render it inline. Open it from a clone, or view the
 screenshots below.
 
-![Airflow weather_hourly Dag Runs page: 93 Dag Runs, the visible rows are Backfill runs in state Success with conf replay: true, two scheduled runs for 2026-12-11 and 2026-12-12 in state Failed, and the grid at left shows land skipped (pink) and load success (green) per run](docs/img/airflow-weather-hourly-runs.png)
+![Airflow weather_hourly Dag Runs page filtered to Run After 2024-02-11 to 2024-02-13: 3 Dag Runs, all Backfill runs in state Success with conf replay: true, and the grid at left shows land and load green for all three](docs/img/airflow-weather-hourly-runs.png)
 
-The `weather_hourly` Runs tab. 93 runs: 91 backfill runs and 2 live scheduled runs that failed the `not_null` audit (ERA5
-lag). The rows shown come from the M3.1 replay pass (start 2026-12-12 00:33), so their conf is `replay: true` and `land`
-is skipped in the grid. A run id such as `backfill__2024-04-01` is the run for ds 2024-03-31.
+The `weather_hourly` Runs tab, filtered to the three runs the replay step started (start 2026-12-12 05:18). All three are `Success` with conf `replay: true`, and `land` is green (success), not skipped, in the grid. A run id such as `backfill__2024-02-13` is the run for ds 2024-02-12.
 
-![Airflow daily_marts Dag Runs page: 93 Dag Runs, Backfill runs in state Success with replay: true, each about 20 seconds, and two scheduled runs in state Failed](docs/img/airflow-daily-marts-runs.png)
+![Airflow daily_marts Dag Runs page filtered to Run After 2024-02-11 to 2024-02-13: 3 Dag Runs, Backfill runs in state Success with conf replay: true, and the grid at left shows load green for all three](docs/img/airflow-daily-marts-runs.png)
 
-The `daily_marts` Runs tab. Same 91 backfill runs, each one Spark job of about 20 s, and the same two failed live runs. The
-marts refused to build because their weather input was not published.
+The `daily_marts` Runs tab, same filter: the three downstream mart runs, each one Spark job, all `Success`.
 
-Screenshots were taken with agent-browser on 2026-12-12 at the revision of this README, and are the only images committed
+Screenshots were taken with agent-browser on 2026-12-12 right after the demo run above (revision 19854aa), and are the only images committed
 besides the figures. Test output is in [docs/demo/test-output.md](docs/demo/test-output.md).
 
 ## Architecture

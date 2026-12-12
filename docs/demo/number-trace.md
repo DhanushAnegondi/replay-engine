@@ -2,7 +2,7 @@
 
 Every number in README.md, traced to the file and line that holds it. Generated and checked by a script at the revision on the next line: each row's search text was found at the line shown, or the script failed. Counts of lines come from `wc -l`.
 
-Revision: 63217ab, 2026-12-12.
+Revision: 63217ab, 2026-12-12. The `docs/demo/transcript.md` rows and the screenshot row were re-checked on 2026-12-12 against the post-M5 recapture (demo run at 19854aa); each search text was found at its line.
 
 | README | Source `file:line` | Search text |
 |---|---|---|
@@ -12,15 +12,16 @@ Revision: 63217ab, 2026-12-12.
 | 6 of 910 | `docs/evidence/M3.2/oracle.md:11` | 6 of 910 |
 | 3 of 91 | `docs/evidence/M3.2/oracle.md:22` | 3 of 91 |
 | 0 unexplained | `docs/evidence/M3.2/oracle.md:224` | 0** unexplained |
-| 3 min 37 s | `docs/demo/transcript.md:92` | 3m37.187s |
-| 9 / 8 / 8 | `docs/demo/transcript.md:22` | 2024-02-10 \|      9 |
-| 10 / 9 / 9 | `docs/demo/transcript.md:47` | 2024-02-10 \|     10 |
-| 11 / 10 / 10 | `docs/demo/transcript.md:72` | 2024-02-10 \|     11 |
-| backfill__2024-02-11 try 11 | `docs/demo/transcript.md:82` | \|         11 \| skipped |
-| backfill__2024-02-12 try 10 | `docs/demo/transcript.md:83` | \|         10 \| skipped |
-| 186 (demo) | `docs/demo/transcript.md:28` | 186 |
+| 3 min 37 s | `docs/demo/transcript.md:92` | 3m37.043s |
+| 11 / 10 / 10 | `docs/demo/transcript.md:22` | 2024-02-10 \|     11 |
+| 12 / 11 / 11 | `docs/demo/transcript.md:47` | 2024-02-10 \|     12 |
+| 13 / 12 / 12 | `docs/demo/transcript.md:72` | 2024-02-10 \|     13 |
+| backfill__2024-02-11 try 13 | `docs/demo/transcript.md:82` | \|         13 \| success |
+| backfill__2024-02-12 try 12 | `docs/demo/transcript.md:83` | \|         12 \| success |
+| 280 (demo) | `docs/demo/transcript.md:28` | 280 |
 | 3 success (rerun) | `docs/demo/transcript.md:30` | 3 success, 0 failed |
-| 94d94d91 (whiteboard) | `docs/demo/transcript.md:11` | 94d94d91152f |
+| 6366 rows (demo, new quake hash) | `docs/demo/transcript.md:11` | 6366 |
+| 94d94d91 (whiteboard) | `docs/evidence/M3.1/06-final.md:8` | 94d94d91152f |
 | d747c0ff | `docs/demo/transcript.md:12` | d747c0ff284f |
 | d2b232d5 (whiteboard) | `docs/demo/transcript.md:13` | d2b232d554f6 |
 | 806f8bfd (whiteboard) | `docs/demo/transcript.md:14` | 806f8bfd0864 |
@@ -133,7 +134,7 @@ Revision: 63217ab, 2026-12-12.
 | 5 lines | ``wc -l sql/migrations/002_applied_file.sql`` | 5 |
 | 8 sent back | `ledger/governance.md:6,7,8,9,10,11,12,13` | \| SEND-BACK \| |
 | 175 tests | `docs/demo/test-output.md:10,16,21,32` | 78 + 83 + 11 + 3 = 175 |
-| 93 runs / 2 failed scheduled / ~20 s marts | `docs/img/airflow-weather-hourly-runs.png, docs/img/airflow-daily-marts-runs.png` | read from the screenshots (opened and checked) |
+| 3 Dag Runs (filtered), land and load green | `docs/img/airflow-weather-hourly-runs.png, docs/img/airflow-daily-marts-runs.png` | read from the screenshots (opened and checked) |
 | 2026-12-11 22:53 (0868f14) | `git show -s --format=%ad 0868f14` | 2026-12-11 22:53 |
 | 2026-12-11 22:55 (464e3c1) | `git show -s --format=%ad 464e3c1` | 2026-12-11 22:55 |
 | 23 commit hashes in README | `git cat-file -e <hash>` | all exist |
