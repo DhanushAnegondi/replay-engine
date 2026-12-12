@@ -169,8 +169,14 @@ def land_weather(store: RawStore, ds: date, refetch: bool = False, replay: bool 
     )
 
 
+def _refuse_rejects(payload: bytes) -> None:
+    _, rejected = parse_quakes(payload)
+    if rejected:
+        raise ValueError(f"usgs: {rejected} features failed parsing, nothing landed")
+
+
 def land_quakes(store: RawStore, ds: date, refetch: bool = False, replay: bool = False) -> list[LandedFile]:
-    return _land(store, "usgs", ds, lambda: sources.fetch_quakes(ds), refetch, parse_quakes, replay)
+    return _land(store, "usgs", ds, lambda: sources.fetch_quakes(ds), refetch, _refuse_rejects, replay)
 
 
 def _columns(names: tuple[str, ...]) -> sql.Composable:

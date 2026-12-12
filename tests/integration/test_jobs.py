@@ -219,6 +219,21 @@ def test_a_200_html_body_lands_nothing_and_the_retry_lands_the_real_body(db, sto
     assert run_log(db, "quake_events") == [("r1", "published", 66, 66, 0, 0)]
 
 
+def test_a_quake_body_with_one_unparseable_feature_lands_nothing_and_the_plain_body_lands(
+    db, store, monkeypatch
+):
+    no_id = {"type": "Feature", "properties": {"updated": 1}, "geometry": {"coordinates": [1, 2, 3]}}
+    monkeypatch.setattr(sources, "fetch_quakes", lambda ds: collection(*fixture_features(), no_id))
+    with pytest.raises(ValueError):
+        land_quakes(store, DS)
+    assert store.files("usgs", DS) == []
+    assert list((store.root / "usgs").glob("*.json.gz")) == []
+    monkeypatch.setattr(sources, "fetch_quakes", lambda ds: QUAKES)
+    assert len(land_quakes(store, DS)) == 1
+    QuakeJob(store.root).run(db, DS, "r1", 1)
+    assert run_log(db, "quake_events") == [("r1", "published", 66, 66, 0, 0)]
+
+
 def test_a_200_error_body_for_weather_lands_nothing(db, store, monkeypatch):
     monkeypatch.setattr(sources, "fetch_weather", lambda ds, cities: b'{"error":false}')
     with pytest.raises(ValueError):

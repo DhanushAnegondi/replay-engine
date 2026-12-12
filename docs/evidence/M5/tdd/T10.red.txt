@@ -1,0 +1,15 @@
+
+    def test_a_quake_body_with_one_unparseable_feature_lands_nothing_and_the_plain_body_lands(
+        db, store, monkeypatch
+    ):
+        no_id = {"type": "Feature", "properties": {"updated": 1}, "geometry": {"coordinates": [1, 2, 3]}}
+        monkeypatch.setattr(sources, "fetch_quakes", lambda ds: collection(*fixture_features(), no_id))
+>       with pytest.raises(ValueError):
+E       Failed: DID NOT RAISE ValueError
+
+tests/integration/test_jobs.py:227: Failed
+------------------------------ Captured log call -------------------------------
+WARNING  replay.parse:parse.py:140 quake feature None rejected: KeyError('id')
+=========================== short test summary info ============================
+FAILED tests/integration/test_jobs.py::test_a_quake_body_with_one_unparseable_feature_lands_nothing_and_the_plain_body_lands
+1 failed in 0.43s
