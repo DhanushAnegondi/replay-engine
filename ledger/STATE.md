@@ -21,3 +21,11 @@
   (Neon) on README, final governor gate (Fable), push once the user creates the GitHub repo.
 
 - 2026-12-12 FINAL: governor gate ACCEPT WITH CONDITIONS; follow-ups done (verbatim reviews, monitor fix e88c144, tracer final 99b3cf7). Open: user creates GitHub repo -> push + CI URL (PLAN result 6); Airflow --reprocess failed test (result 4 PARTLY). DAGs paused.
+
+## M5 API hardening (opened 2026-12-12, after user review)
+Objective: ingestion that follows good API practice, never silently drops data, keeps raw immutable and replays
+offline from it, and gives the same core/mart hashes even though the APIs return different bytes per call.
+Expected result: (1) audit findings verified by 2 skeptics each; (2) each surviving fix lands test-first (RED then
+GREEN) by its assigned agent; (3) break-it drills on the real stack (fault injection, API refetch, offline replay
+with the network cut) show identical hashes and zero lost events; (4) README and design updated from evidence;
+(5) governor gate on Fable.

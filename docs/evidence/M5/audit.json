@@ -1,0 +1,608 @@
+[
+ {
+  "id": "validate-before-land",
+  "title": "Response body is landed without any validation; bad 200 bodies stick to the day",
+  "severity": "medium",
+  "evidence": "src/replay/sources.py get() returns response.content after raise_for_status only; jobs.py _land() calls store.land(fetch()) and skips refetch whenever store.files(source, ds) is non-empty. Shape checks exist only later in parse.py (parse_weather line 48, parse_quakes line 128), at stage time. Live: USGS 400 is text/plain, Open-Meteo 400 is {\"error\":true,\"reason\":...}; both are non-200 so caught, but a 200 with HTML proxy page, truncated body or error JSON would be gzipped and recorded in raw.landed_file.",
+  "impact": "A 200 HTML/captive-portal page or truncated JSON becomes the day's content-addressed raw file. Stage fails in parse, and every Airflow retry re-reads that same bad file because land is skipped; the day stays red until someone runs with refetch. The bad file also stays in the store and raw.landed_file as an extra sha for that ds.",
+  "smallest_fix": "In sources.get() once(), after raise_for_status, json.loads the body and check shape (weather: list of len(cities) dicts with 'hourly'; quakes: dict with list 'features'); raise a retryable error on failure. About 8 lines.",
+  "lens": "api-practices",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "The mechanism reproduces in the code. sources.get() once() returns response.content after raise_for_status with no body check (sources.py:31-35). _land() skips fetch whenever store.files(source, ds) is non-empty (jobs.py:144). So a 200 HTML or error-JSON body is landed, parse_weather and parse_quakes then raise ValueError at stage, and each Airflow retry re-reads the same bad file. The day stays red until a refetch, and the bad sha stays in raw.landed_file. The finding overstates one case. A truncated body is not a realistic trigger, because httpx raises a TransportError (RemoteProtocolError) on a Content-Length mismatch, which is already retryable. That leaves a 200 with a non-JSON or wrong-shape body, such as a proxy page or a 200 error JSON. That case is rare and not shown against these two APIs, since both return non-200 for errors. The failure is loud and not silent. No bad data reaches core, and design.md R18 documents refetch as the recovery. So this is a real but low-severity robustness gap, not data loss or a crash. I did not call either API live.",
+    "severity_if_real": "low",
+    "simpler_fix": "Check the body in sources.get() once(): json.loads it, require a list for weather and a dict with a 'features' list for quakes, and raise a retryable error on failure. A smaller option is to do nothing and rely on the documented refetch."
+   },
+   {
+    "refuted": false,
+    "reason": "I read the code and the finding holds. sources.get() returns response.content after raise_for_status only. _land() skips the fetch whenever store.files(source, ds) is non-empty. The retries=2 in the DAGs therefore re-read the same bad file. parse_weather and parse_quakes do reject a non-list or non-FeatureCollection body, so nothing is silently corrupted. The failure is loud, but it sticks. The bad sha stays in the store and in raw.landed_file. R16/R17 say a quake partition depends on every landed quake file, so a refetch lands a new file next to the bad one and does not replace it. Parse would likely keep failing until someone deletes the file by hand. For weather, R18 loads the newest file, so a refetch does recover. I did not make a live call. Likelihood is low: a 200 HTML page from a proxy on a local run, or an error body with a 200 status. A truncated body is already retried, because httpx raises a TransportError (unverified, not tested). This is a real stuck-state bug, not a speculative one, and the fix is small. It is low severity, not medium.",
+    "severity_if_real": "low",
+    "simpler_fix": "Reuse the existing parsers instead of writing new shape checks. In fetch_weather and fetch_quakes, call parse.parse_weather(body, range(len(cities))) or parse.parse_quakes(body) before returning, and turn a ValueError into a retryable error. A smaller option is to do nothing in code and document in the runbook that a bad file is deleted by hand before a rerun."
+   }
+  ]
+ },
+ {
+  "id": "om-generationtime-bytes",
+  "title": "Open-Meteo bytes differ on every call (generationtime_ms), so every refetch lands a new raw file",
+  "severity": "medium",
+  "evidence": "Live: w1.json sha 3add2033..., w2.json 36738bc5..., stored d90fb536... all differ. Value diff (diff_om_w1_w2.txt, diff_om_stored_w1.txt) shows only the 10 per-city generationtime_ms lines changed, 0 other lines (e.g. 0.0714 vs 0.0603 vs stored 0.0633). Hourly values identical. raw.py:27 hashes the full payload (sha256(payload)) and names the file from it.",
+  "impact": "land_weather(refetch=True) / backfill --refetch with unchanged ERA5 data lands a new ~12.7 KB raw file plus a raw.landed_file row each time. Load picks the newest by landed_at, so input_sha256 in ops.partition_hash changes though core rows and the partition hash do not. The ops digest cannot tell a no-op refetch from a real ERA5 revision. docs/design.md R18 says 'a refetch that returns identical bytes lands nothing new', but Open-Meteo never returns identical bytes, so that dedup never fires. Raw bloat is small (one file per refetch) but each file is a spurious version.",
+  "smallest_fix": "Before hashing, drop generationtime_ms from each Open-Meteo element. The simplest form is json.loads, pop the key, json.dumps with sort_keys and compact separators, applied in jobs.land_weather or sources.fetch_weather. Hash and store the canonical bytes. Alternative: keep raw bytes and skip landing when the canonical hash equals the latest landed file's. Fix R18 wording either way.",
+  "lens": "nondeterminism-live",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "The finding reproduces. The saved live captures w1.json and w2.json have different sha256 values (3add2033... and 36738bc5...). diff_om_w1_w2.txt shows only the per-city generationtime_ms lines differ. fetch_weather returns the raw response bytes, and RawStore.land hashes and names the file from them, so every refetch lands a new file and a new raw.landed_file row. Both land_weather and _land in jobs.py skip any normalisation. _land only checks store.files() when refetch is false, so the dedup in R18 (\"a refetch that returns identical bytes lands nothing new\") never fires for Open-Meteo. Load takes the newest file, so input_sha256 changes while the core rows stay the same. The impact is minor: one small file per refetch and a noisy digest. It is a real, reproducible design flaw, but not data loss or a crash, so medium or low severity is fair.",
+    "severity_if_real": "low",
+    "simpler_fix": "Do not change the hashing. Either fix the R18 wording to say Open-Meteo refetches always land a new version, or strip generationtime_ms in fetch_weather (json.loads, pop the key per element, json.dumps with sort_keys and compact separators) before landing."
+   },
+   {
+    "refuted": false,
+    "reason": "The finding is real but minor. raw.py:27 hashes the full payload. _land (jobs.py:141-146) lands a new file on every refetch=True call. Open-Meteo's per-call generationtime_ms makes the bytes differ each time, so the \"identical bytes lands nothing new\" claim in R18 (docs/design.md:251) can never be true for weather. Nothing is lost or crashes. Refetch is explicit and manual, and load takes the newest file with identical hourly values. The cost is one ~12 KB file and one raw.landed_file row per refetch, plus an input_sha256 change in ops that looks like a revision. At 10 cities and Q1 2024 that is negligible. The design doc states a guarantee that is false, so it should be corrected. I only read the code and docs and did not re-run the live diff. I take the evidence of identical hourly values as given.",
+    "severity_if_real": "low",
+    "simpler_fix": "Change only the R18 wording in docs/design.md. Say that every weather refetch lands a new version because Open-Meteo's generationtime_ms changes the bytes, and that the load picks the newest. Make no code change. If the ops digest must separate no-op refetches from real revisions, pop generationtime_ms in sources.fetch_weather before returning bytes (about 4 lines). Do not add a skip-if-canonical-equal check in landing."
+   }
+  ]
+ },
+ {
+  "id": "usgs-generated-bytes",
+  "title": "USGS metadata.generated makes byte-identical content hash differently once the upstream cache turns over",
+  "severity": "medium",
+  "evidence": "Two calls 2 s apart returned identical bytes (sha 24adbee4..., diff_usgs_q1_q2.txt is empty), so the server or CDN served a cached copy. Fresh vs stored raw (diff_usgs_stored_fresh.txt): the only difference in 66 events is metadata.generated 1797029951000 (stored c89f120a) vs 1797045944000 (fresh). Same 66 events, same ids, updated, mag and status. A non-deterministic envelope field exists, but the 2 s test did not show it changing within a cache window.",
+  "impact": "Any refetch after the cache window yields a new sha for unchanged data, so a new raw file lands. Under R17 the quake input digest is the sha over ops.applied_file. A new file therefore changes input_sha256 on a no-op refetch, although newer-wins MERGE leaves core unchanged. Quake days with real revisions are indistinguishable from pure generated bumps in ops.partition_hash. If a stale cached copy is later served, the pipeline sees a 'new' file ordering by sha, not time.",
+  "smallest_fix": "Same canonicalisation step: for USGS, load the JSON, set metadata.generated to None or drop it (also consider dropping metadata.url if params change), re-serialise canonically, then hash and store. Or compare the canonical hash to the existing files in _land and skip landing when equal.",
+  "lens": "nondeterminism-live",
+  "votes": [
+   {
+    "reason": "The mechanism is real but narrow. Landing happens only if no file exists for the day, or on an explicit refetch (_land in jobs.py:144, DAG param and backfill --refetch, both default off). Scheduled runs never refetch, so a no-op refetch is operator-initiated only. When it does happen, the envelope field metadata.generated, which the audit measured as differing between the stored and fresh raw, gives a new sha. That lands an extra raw file and changes the R17 digest, since applied_file records its sha. Core data is unchanged: events dedupe on row_sha256 with newer-wins MERGE, so there is no data loss and no crash. The result is a spurious new file and digest, which R18 already accepts for weather (\"every version is kept\"). The claim that a stale cached copy would be \"ordered by sha, not time\" is overstated. LATEST_QUAKES orders by updated_ms, and the audit's 2 s test did not show generated changing inside a cache window. I did not make a live call, so the audit's cache-turnover observation is unverified by me.",
+    "refuted": false,
+    "severity_if_real": "low",
+    "simpler_fix": "Skip the canonicalisation machinery. In the quake path only, strip metadata.generated before landing, or accept the extra file as R18's append-only behaviour and note it in docs/design.md. If a fix is wanted, drop metadata.generated in fetch_quakes before returning the bytes."
+   },
+   {
+    "refuted": true,
+    "reason": "Checked the code. _land in jobs.py fetches only when a day has no landed file, or on an explicit refetch. A scheduled or backfill run never refetches a landed day, so metadata.generated cannot churn the hash on its own. The only trigger is an operator refetch, and a refetch is meant to pick up revisions. Worst case on an unchanged day is one extra ~KB raw file and a different input_sha256. Core is unchanged because the newer-wins MERGE is a no-op for equal updated_ms. ops.partition_hash is computed over core rows, so it does not move. The finding's claim that a bump is indistinguishable from a real revision does not hold for partition_hash. Stale cached copies are safe too, because MERGE orders by updated_ms and not by file sha. No data is lost and nothing crashes. The finding itself admits the 2 s test did not show the field changing inside a cache window. The generated-vs-stored difference could equally come from a real revision window. The proposed fix would parse and re-serialise the payload, so the stored bytes would no longer be the raw bytes from the API. That breaks the content-addressed raw-store property and R17's digest semantics, and it adds a canonicalisation step. That is over-engineering for a local 10-city, Q1 2024 project. At most it is a one-line runbook note: a refetch of an unchanged quake day adds a redundant raw file and changes input_sha256, and this is harmless.",
+    "severity_if_real": "low",
+    "simpler_fix": "None needed. Optionally add one runbook line to docs/design.md saying that a quake refetch of an unchanged day adds a redundant raw file and changes input_sha256 but not core."
+   }
+  ]
+ },
+ {
+  "id": "quake-parse-reject-silent",
+  "title": "A quake feature that fails parsing is dropped, and the day still publishes with no alert",
+  "severity": "high",
+  "evidence": "src/replay/parse.py parse_quakes: `except (KeyError, TypeError, ValueError, ArithmeticError): rejected += 1; continue` keeps no id and no payload. jobs.py QuakeJob.stage returns Staged(read, written, rejected, ...). The audits in dq/checks/stage.quake_event (in_window, valid_row) only see rows that were staged. Weather differs: one rejected row makes the 240-row completeness audit fail and holds the day. docs/design.md R12 makes volume monitor-only. Live data: ops.run_log sum(rows_rejected) is 0 for quake_events over 185 published runs, so nothing was lost so far (rows_rejected is 480 only for 2 weather audit_failed runs, where it means 'every row held', not parse rejects).",
+  "impact": "If USGS sends one feature with a malformed field (a string magnitude, missing geometry, or `updated` as a float or null), that earthquake is counted in run_log.rows_rejected and never reaches core. The task is green and no ops.alert row is written. The only trace is a number nobody reads, and the raw file holds the feature but nothing says which one. The mart event count then undercounts silently.",
+  "smallest_fix": "In QuakeJob.stage, if `rejected > 0`, raise AuditFailed or write one ops.alert (check 'parse_rejects', count, first rejected feature id) so a rejected quake behaves like weather. Have parse_quakes return the ids of rejected features (`feature.get('id')`) for the alert detail.",
+  "lens": "data-loss",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "I re-read the code and the finding holds. parse_quakes (parse.py:132-142) catches KeyError, TypeError, ValueError and ArithmeticError, adds 1 to rejected and continues. It keeps no id and no payload. QuakeJob.stage (jobs.py:~312-321) sums the rejects into Staged.rows_rejected and writes nothing else. The only audit is stage.quake_event, which sees staged rows only. A grep for rejected and rows_rejected under src, dq and dags found no alert or check that reads the count. The only non-test uses are the run_log insert and the audit_failed path in _reject. docs/design.md line 56-57 says rejects are \"counted\", and R12 makes volume monitor-only. So a single malformed quake feature gives a green run, a published day, no ops.alert, and an undercounted mart. Weather behaves differently because its fixed 240-row completeness check fails. I did not check the live DB, and the finding itself says the reject count was 0 across 185 runs. That makes the impact potential rather than observed. It does not make the scenario impossible, because USGS could send a feature with a null or float `updated`.",
+    "severity_if_real": "medium",
+    "simpler_fix": "In QuakeJob.stage, when rejected > 0, write one ops.alert through self._alert (the Monitor already used by _reject) with CheckResult(\"quake:parse_rejects\", False, rejected, 0, ...). Do not block publish, which matches R12's monitor-only stance. Raising AuditFailed would hold the day. For the detail, make parse_quakes return the rejected feature ids."
+   },
+   {
+    "refuted": false,
+    "reason": "I checked parse.py and jobs.py. The finding is accurate. parse_quakes drops a malformed feature and returns only a count. QuakeJob.stage adds that count to rows_rejected, and nothing blocks or alerts on it. design.md R12 makes volume monitor-only. The only audit, stage.quake_event, sees staged rows only. Weather holds the day on a reject. Quakes publish with the quake missing. Design.md line 57 says cast failures are \"counted as rejected\", so the drop is intended and visible in run_log. That makes it a documented silent drop, not a hidden one. Likelihood is low. _quake is strict about id, updated and geometry, but USGS GeoJSON is stable, and the finding reports 0 rejects over 185 live runs. That is a live-data observation I did not re-run. I did not call USGS, so the claim that USGS sends malformed features is unverified. It is still real loss of an earthquake if it happens, so I do not refute it. Severity is overstated as high. Low to medium fits a local Q1 2024 project.",
+    "severity_if_real": "low",
+    "simpler_fix": "Skip the alert table, the returned ids and the new parse_rejects check. In QuakeJob.stage, after the loop, add `if rejected: raise AuditFailed(f\"quakes {ds}: {rejected} features failed parsing\")`, or the equivalent in whatever form the weather path uses. The day then holds, as weather does, and the raw file is still there to inspect. This is a 2-line change."
+   }
+  ]
+ },
+ {
+  "id": "no-lookback-recent-days-frozen-automatic",
+  "title": "Each quake day is pulled once, just after midnight, and never re-pulled; revisions and late events are lost",
+  "severity": "high",
+  "evidence": "dags/quake_events.py: daily cron, `_land` in jobs.py skips the fetch whenever `store.files(source, ds)` is non-empty and refetch is False. No schedule or lookback re-pulls a day (design.md 'What we did not build': 'quake revisions after the day are picked up only by an explicit refetch backfill'). Live probe: landed raw for 2026-12-11 has 49 events; the live USGS API now returns 49 ids but 2 of them have a newer `updated` than the landed copy (revised 2, new 0, gone 0). Warehouse: core.quake_event holds 167 'automatic' and 6251 'reviewed' rows, and the 167 automatic rows are all from days loaded within hours of the event. The Q1-2024 comparison (core 6328 ids vs live API 6328, 0 differing `updated`) is clean only because those days were first fetched in Dec 2026, long after review.",
+  "impact": "In production the one-shot pull sees an event as 'automatic' with preliminary magnitude, location and depth. Revisions are never picked up. The USGS catalog also gains events late, because non-US contributors report with delay, and an event that did not exist at the midnight pull never lands. mart.quake_daily keeps max_magnitude and reviewed_events from the preliminary state, and `reviewed_events` stays low.",
+  "smallest_fix": "Add a scheduled lookback: each daily run also calls land_quakes(refetch=True) for ds-7 (a few days; one extra cheap call per day). The content-addressed raw store plus the newer-wins MERGE already make this idempotent, and an identical response lands nothing new. Alternatively run a weekly `backfill.py --refetch` over the last 30 days.",
+  "lens": "data-loss",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "The finding reproduces. dags/quake_events.py runs a daily cron with no lookback. In src/replay/jobs.py, `_land` fetches only `if refetch or not store.files(source, ds)`, so a day is fetched once. design.md line ~229 lists \"automatic restatement of late data\" under what was not built and says quake revisions after the day need an explicit refetch backfill. I re-ran the live check against the landed 2026-12-11 raw file, which has 49 events. Of those 49 ids, 2 have a newer `updated` on the live USGS API and none are gone. My probe query returned 283 events against the 49 landed, so I did not use that count; the landed ingest presumably applies other query parameters. The 234 extra events therefore do not show late arrivals. The loss is revisions only, and the late-events claim rests on USGS behavior I did not verify. The loss is real, though bounded: preliminary magnitude, location and depth stay frozen, and `reviewed_events` in the mart stays low. It is a correctness gap that the design doc already acknowledges as a deliberate omission, not a crash.",
+    "severity_if_real": "medium",
+    "simpler_fix": "Add a lookback task to quake_events, a second `land_quakes(store, ds - 7 days, refetch=True)` call per run followed by a load of that day. Alternatively schedule a weekly `scripts/backfill.py --refetch` over the last 30 days. Note that load must also be re-run for a re-landed day, or the new raw file is not merged."
+   },
+   {
+    "refuted": true,
+    "reason": "The mechanism is real but the severity and the case for a fix are overstated. I read dags/quake_events.py, `_land` in src/replay/jobs.py and docs/design.md.\n\n- **Mechanism is accurate.** `_land` fetches only when `refetch or not store.files(source, ds)`. The DAG is a daily cron with no lookback, so a day is pulled once.\n- **Deliberate, documented non-goal.** design.md \"not built\" says: \"Watermarks and automatic restatement of late data. ... quake revisions after the day are picked up only by an explicit refetch backfill.\" Revision handling is built (the newer-wins MERGE, the `refetch` DAG param, `backfill.py --refetch`, R18). Only the automatic trigger is deferred, and the doc says that was a choice.\n- **Project scope is unaffected.** The audit's own evidence says the Q1-2024 comparison is clean: 6328 ids in core against 6328 live, with 0 differing `updated`. Q1 2024 is already reviewed and landed. The 167 'automatic' rows come from recent days loaded the same day.\n- **Not data loss for a local replay engine.** The project replays a fixed historical window on one laptop and has no live consumers. A live-feed pipeline with ongoing preliminary-to-reviewed drift is a different problem. Any stale day can be fixed with one `backfill.py --refetch` command.\n- **Late-arriving events are the weakest claim.** The probe found revised 2, new 0, gone 0. The audit shows no actual lost event.\n\nSeverity if real: low, because the cost is stale preliminary magnitude on recent days only. If the owner wants it closed, the fix is small and safe: a one-line `land_quakes(..., ds - 7d, refetch=True)` in the DAG, or a weekly `--refetch` run over the last 30 days. Raw is content-addressed, so an identical response lands nothing new. A cheaper fix is to keep the current design and add a runbook line saying to run a refetch backfill for the last 30 days before reading `mart.quake_daily.reviewed_events`. I would not rate this high or add machinery for it.\n\nEnd-of-run note: I read dags/quake_events.py, src/replay/jobs.py and docs/design.md, and ran `grep` and `sed` only. I made no network calls, warehouse writes or repo edits, and the DAGs stayed paused.",
+    "severity_if_real": "low",
+    "simpler_fix": "Keep the current design and add a runbook line: run `backfill.py --refetch` over the last 30 days before trusting reviewed_events. If automation is wanted, add one `land_quakes(..., ds - 7 days, refetch=True)` call to the daily DAG."
+   }
+  ]
+ },
+ {
+  "id": "usgs-deletions-never-applied",
+  "title": "A deleted USGS event stays in core.quake_event and the marts forever",
+  "severity": "medium",
+  "evidence": "docs/design.md line 34: 'USGS deletions are not applied'. src/replay/sources.py fetch_quakes never sends includedeleted. The USGS FDSN docs list includedeleted ('Specify if deleted products and events should be included. The value only returns only deleted events'). Live: includedeleted=only for 2024-01-01..2024-04-01 minmag 2.5 returns 38 features and for 2026-11-01..2026-12-13 returns 18, so deletions are real and frequent (about 0.6% of events). None of the 38 Q1 2024 ones is in core, because those days were first fetched long after deletion. Core and live set differences were 0 for Q1 2024. MERGE has no `when not matched by source` branch, and a replay of old raw re-inserts a since-deleted event.",
+  "impact": "Core shows an event that USGS later deleted (false positive, duplicate or a quarry blast) as an earthquake with its last status and magnitude. mart.quake_daily events and max_magnitude overcount. Nothing signals the divergence.",
+  "smallest_fix": "Do the lookback refetch above. In the same pass call `includedeleted=only` for the window, and delete (or flag with a `deleted` column) any core.quake_event whose id is returned. Or accept it and keep it in the design.md known-gaps list with the 0.6% figure.",
+  "lens": "data-loss",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "I re-checked the code and docs. docs/design.md line 34 says \"USGS deletions are not applied (the query has no delete signal)\". fetch_quakes in src/replay/sources.py sends only format, starttime, endtime, minmagnitude and orderby, so it never sends includedeleted. QUAKE_MERGE in src/replay/jobs.py has only \"when matched and newer then update\" and \"when not matched then insert\". It has no \"when not matched by source\" branch and no delete path. A deleted event therefore stays in core.quake_event, and the mart counts it. A replay of old raw files re-inserts it. I did not repeat the live includedeleted counts (38 and 18) or the 0.6% rate. Those figures are unverified here, but they do not change the verdict. The gap is already a known limitation in design.md. That shows it is real, but it does not make it irrelevant. The impact is a small over-count in mart.quake_daily events and max_magnitude, with no crash. Medium or low severity is reasonable.",
+    "severity_if_real": "low",
+    "simpler_fix": "Keep the design.md note and add the deletion rate (about 0.6%, unverified) to the \"not built\" list. If it must be fixed, add a periodic includedeleted=only call for the recent window and delete the matching event_ids from core.quake_event."
+   },
+   {
+    "refuted": true,
+    "reason": "This is a documented, deliberate scope cut, not data loss or a crash. docs/design.md line 34 says \"USGS deletions are not applied (the query has no delete signal)\". Lines 229-230 also say quake revisions after the day are picked up only by an explicit refetch backfill, with no automatic restatement. I checked sources.py fetch_quakes: it sends no includedeleted, and jobs.py has a single MERGE with no \"when not matched by source\" branch, so the finding's code facts are accurate. The finding's own evidence undercuts it: none of the 38 Q1 2024 deletions is in core, and the core-versus-live difference for the project's actual window is 0. Applying deletions would need a second API call per window, a delete or deleted-flag column, a change to the partition hash, and a rule that a replay of old raw must not re-insert a deleted event. That is a new write path and DDL for a roughly 0.6% effect on a local 10-city Q1 2024 demo, which goes against the 100x-simple motto. The finding itself offers \"accept it and list it in known-gaps\" as an alternative. The one real remainder is that the \"not built\" section (around lines 223-230) does not name deletions, and the 0.6% figure is not recorded. That is a one-line doc edit.",
+    "severity_if_real": "low",
+    "simpler_fix": "Add one line to the \"not built\" list in docs/design.md: \"USGS deletions (includedeleted=only, about 0.6% of events) are not applied; a deleted event stays in core and the marts.\" No code change."
+   }
+  ]
+ },
+ {
+  "id": "endtime-inclusive-boundary",
+  "title": "USGS endtime is inclusive but the code treats [ds, ds+1) as exclusive",
+  "severity": "low",
+  "evidence": "src/replay/sources.py fetch_quakes sends starttime=ds, endtime=ds+1 day. USGS docs: starttime 'Limit to events on or after the specified start time', endtime 'Limit to events on or before the specified end time'. A live check of the half-open window (starttime 2024-02-01T00:00:00 to endtime 2024-02-01T00:00:00.001) returns 0 and does not disprove it. No event in Q1 2024 sits within 1 s of midnight (checked all 6328), so the boundary has not occurred. dq in_window.sql rejects origin >= ds+1.",
+  "impact": "An event timed exactly 00:00:00.000 UTC is returned by both day D (as its endtime) and day D+1. For day D, in_window fails the whole day, so core is held on the last published version. Probability is about 1 event per 86.4M ms times ~65/day, roughly one per few decades, but it is a hard stall (audit_failed on every retry).",
+  "smallest_fix": "Send endtime = (ds + 1 day) - 1 ms (`T23:59:59.999`), or filter origin >= ds+1 in parse and count it, instead of failing the day. magnitude boundary is fine: minmagnitude=2.5 is inclusive in practice (core holds 289 events with magnitude exactly 2.500).",
+  "lens": "data-loss",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "I re-checked all three links in the chain. (1) src/replay/sources.py:66-67 sends starttime=ds and endtime=ds+1 day, both as date-only strings. (2) The USGS FDSN docs, fetched live, say endtime means \"Limit to events on or before the specified end time\", so the upper bound is inclusive. An event at exactly D+1 00:00:00.000 is therefore returned in day D's payload. (3) _stage_rows is passed the run's ds, not a date derived from the event. stage.quake_event.ds is a plain column, so the midnight event is staged under ds=D with origin=D+1. dq/checks/stage.quake_event/in_window.sql rejects origin >= ds+1 for that ds, so the audit fails on every retry and the day stays on its last published version. The stall is real, not theoretical. Probability is very low, about one event per few decades, so low severity is fair. I did not re-run the live ms-boundary query. The doc quote and the code are enough.",
+    "severity_if_real": "low",
+    "simpler_fix": "Send endtime as (ds + 1 day) minus 1 ms, i.e. T23:59:59.999. Whether the API honours ms precision is unverified, so test it first. The alternative is for parse_quakes to drop rows with origin >= ds+1 and count them."
+   },
+   {
+    "refuted": true,
+    "reason": "The mechanism is real. sources.py sends endtime=ds+1, the USGS docs say endtime is \"on or before\", and in_window.sql rejects origin >= ds+1. An event at exactly 00:00:00.000 UTC would therefore fail day D's audit and hold the last published version. It does not matter for this project. The scope is a fixed Q1 2024 backfill, and the audit already checked all 6328 events: none is within 1 s of midnight, so the boundary never occurs in the data this project will load. No data is lost or corrupted. The in_window audit fails loudly instead of loading wrongly, and the day is held, not silently dropped. Live ingest is not in scope. A theoretical hit would be about one per few decades. A fix is cheap, but it adds a magic-offset line or a parse-side filter, plus tests, to guard an event that is known not to exist in the bounded data.",
+    "severity_if_real": "low",
+    "simpler_fix": "Optional one-line fix: endtime = (ds + 1 day) - 1 ms in fetch_quakes. Otherwise add a \"not built\" note in docs/design.md that endtime is inclusive and no Q1 2024 event sits on a midnight boundary."
+   }
+  ]
+ },
+ {
+  "id": "usgs-20000-cap-is-loud-not-silent",
+  "title": "The 20000 result cap fails the request, it does not truncate",
+  "severity": "low",
+  "evidence": "Live: starttime=2024-01-01&endtime=2024-12-31&minmagnitude=2.5 returns HTTP 400 'Error 400: Bad Request ... 25076 matching events exceeds search limit of 20000'. /count returns {\"count\":142,\"maxAllowed\":20000}. The 400 is not in sources.retryable, so the task fails loudly. A day has 40-176 events (core.quake_event per ds: min 40, median 65, max 176), far below the cap; QUAKE_VOLUME_BOUNDS=(1, 5000) is monitor-only.",
+  "impact": "No silent loss from the cap for daily windows. It only matters if someone widens the window.",
+  "smallest_fix": "None needed. Optionally add a one-line comment in fetch_quakes that the cap is a 400, not truncation.",
+  "lens": "data-loss",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "Reproduced. A live USGS query for 2024-01-01 to 2024-12-31 with minmagnitude 2.5 returned \"Error 400: Bad Request ... 25076 matching events exceeds search limit of 20000\", so the cap fails the request and does not truncate. In src/replay/sources.py, `retryable` covers only 429, 5xx and transport errors, so the 400 raises through `raise_for_status` and the task fails loudly. `fetch_quakes` uses a one-day window, and the finding's own per-day counts (40-176) are far below 20000. I did not re-check those counts against the warehouse. The finding is accurate and says there is no silent loss, so no data-loss claim stands against it.",
+    "severity_if_real": "none",
+    "simpler_fix": "None needed. Optionally add a one-line comment in fetch_quakes that the cap is a 400, not truncation."
+   },
+   {
+    "refuted": true,
+    "reason": "The finding itself reports no data loss, and the code supports it. In src/replay/sources.py, `retryable` returns true only for 429, 5xx and transport errors, so a 400 from the 20000 cap goes through `raise_for_status` and fails the task loudly. `fetch_quakes` always requests a single day (ds to ds+1) with minmagnitude 2.5. The finding's own numbers put a day at 40-176 events, far below 20000. Nothing is truncated silently. A comment in `fetch_quakes` would be optional documentation only. I did not call the live API, so the 400 behaviour is taken from the finding's evidence and is unverified by me.",
+    "severity_if_real": "none",
+    "simpler_fix": "None needed. Optionally add a one-line comment in fetch_quakes."
+   }
+  ]
+ },
+ {
+  "id": "weather-null-days-stuck-no-auto-retry",
+  "title": "Recent weather days fail audit on ERA5 lag nulls and have no scheduled refetch",
+  "severity": "medium",
+  "evidence": "ops.run_log: weather_hourly 2026-12-10 and 2026-12-11 are audit_failed with rows_read 240, rows_rejected 240 (all rows held); the daily_marts rows for those days are failed 6 times ('weather or quake partition not published yet', ops.alert ids 14-16). Landed raw for open_meteo exists for 93 days and core.weather_hourly stops at 2024-03-31 (21840 rows). The weather DAG landing skips the fetch once any file exists (jobs._land), so the retried task reuses the nulls file; R18 recovery is an explicit refetch. design.md SLO table: lag about 5 days, marked unverified.",
+  "impact": "Each daily scheduled weather run for yesterday and the day before lands a file with ERA5 nulls, fails `not_null`, and stays failed. Core is never wrong (held), but those days are missing until an operator runs a refetch. Task retries (2, 1 minute apart) re-read the same raw file, so they cannot succeed. The cron job never fills the gap, and since the quake mart for the same day is also blocked, the downstream day is empty in mart.*. The 480 'rejected' rows in run_log are audit holds, not parse rejects, and the rate is misleading as a loss metric.",
+  "smallest_fix": "In the weather DAG, run land with refetch=True for ds-6 (or only when the newest landed file for ds contains nulls). Or schedule weather with a 6-day delay (data_interval_start - 6 days), so a day is fetched once, after the lag.",
+  "lens": "data-loss",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "The code matches the finding. I did not re-query run_log or the live API; the DB evidence and the roughly 5-day ERA5 lag are taken from the finding, and the design doc marks the lag as unverified. `_land` in `src/replay/jobs.py` (lines 140-146) fetches only if `refetch` is true or `store.files()` is empty. `dags/weather_hourly.py` passes `params[\"refetch\"]`, which defaults to False. The daily cron (`0 0 * * *`) lands the previous day's interval, so a landed file with nulls exists after the first attempt. The task has `retries: 2`, but each retry finds the file and skips the fetch, so it re-audits the same bytes. Nothing on the schedule refetches. `docs/design.md` R18 (line 247) states recovery is only by explicit refetch (DAG param or `backfill.py --refetch`), and line 200 assumes retries will cover a not-ready day, which they cannot. The effect is a recurring, silent gap for the newest days until an operator intervenes. Core is not corrupted because the audit holds the rows. Severity is medium because nothing is wrongly written, but days stay missing and the daily mart stays blocked. The run_log \"rejected\" count is an audit hold and inflates the apparent loss rate.",
+    "severity_if_real": "medium",
+    "simpler_fix": "In the `land` task of `dags/weather_hourly.py`, pass `refetch=params[\"refetch\"] or <the existing file for ds contains nulls>`. This fixes a retry within the same run, but it does not fix the lag: ERA5 is probably still null on the later retries, so the day stays failed. The smaller change that fixes the lag is to schedule the weather run for the interval 6 days back (use `data_interval_start - timedelta(days=6)` as ds), so each day is fetched once, after ERA5 has filled it. An operator refetch remains the fallback."
+   },
+   {
+    "refuted": true,
+    "reason": "The behaviour is real, but it is a designed, documented limitation and not data loss. Core holds the bad days, because the not_null audit rejects them and nothing wrong is published. The weather DAG does call land_weather(refetch=params[\"refetch\"]) and skips the fetch when a file already exists, so retries reuse the nulls file. Ruling R18 chose an explicit refetch (DAG param, backfill.py --refetch) as the recovery path. The design.md SLO table says \"Weather freshness: not an SLO: archive lag about 5 days (unverified); a not-ready day fails not_null and retries\". The project is Q1 2024, which is fully landed (core.weather_hourly reaches 2024-03-31, 21840 rows). Only the live cron on 2026 dates hits the lag, and those days are outside the project's data window. The quake mart for such a day is blocked only until the weather day is refetched, so the delay is temporary and no data is lost. The 480 \"rejected\" rows are audit holds. Any fix adds scheduling or refetch logic for a window the project does not use, which is against the 100x-simple motto. I read the code and docs only and made no live API call or DB query, so the run_log figures are taken from the finding, not checked.",
+    "severity_if_real": "low",
+    "simpler_fix": "Add one line to the runbook and the not-built list: recent days fail not_null until about 5 days after the day, then run the refetch param. Optionally set the weather DAG schedule to lag 6 days, but only if live daily runs are wanted."
+   }
+  ]
+ },
+ {
+  "id": "city-added-after-load",
+  "title": "A city added to core.city breaks reruns and replays of already-loaded weather days loudly, but never back-fills them",
+  "severity": "low",
+  "evidence": "jobs.land_weather builds the request from `core.city order by city_id`; parse_weather raises ValueError 'expected a list of N locations' when the landed file has a different location count; WeatherJob.stage reads the current core.city. design.md determinism rule 4: core.city is pinned in DDL and changes only by a reviewed migration. core.city has 10 rows now (Tokyo..Reykjavik).",
+  "impact": "After an 11th city, a replay of any old day fails (loud, no data lost); the new city has no history until each old day is refetched. Core weather has no row for city 11 on old days and the `completeness` audit (240 rows) would fail on any rerun. No silent loss.",
+  "smallest_fix": "Document in the migration runbook that a new city needs `backfill.py --refetch` over the full range, and change completeness from the hard-coded 240 to `24 * count(core.city)`.",
+  "lens": "data-loss",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "Reproduces by code reading, and I ran nothing live. jobs.py:150 builds the request from core.city ordered by city_id. WeatherJob.stage (jobs.py:288) reads the current core.city. parse_weather (parse.py:50-51) raises ValueError 'expected a list of N locations in request order' when the landed file's location count differs. So after an 11th city, any restage of an old landed day fails loudly. design.md:154 hard-codes the completeness check at 240 rows per ds. design.md:16 and 130 say core.city has 10 rows and changes only by a reviewed migration. Severity low is right. It is loud, no silent loss, and it needs a migration that the design already treats as exceptional. The new city has no history until the old days are refetched.",
+    "severity_if_real": "low",
+    "simpler_fix": "Document in the design doc or migration notes that adding a city needs a full-range refetch, with `backfill.py --refetch`. Optionally derive the completeness expectation from `24 * count(core.city)`. Otherwise do nothing, since the design pins core.city."
+   },
+   {
+    "refuted": true,
+    "reason": "The finding is mostly wrong or irrelevant here. (1) Its claim of a hard-coded 240 is false. dq/checks/stage.weather_hourly/completeness.sql already computes `24 * (select count(*) from core.city)` and checks each city in core.city for 24 hours. I found no hard-coded 240 in src/ or dags/. The only \"240\" matches are design.md prose and cost estimates. Half of the proposed fix already exists. (2) The scenario needs an 11th city, which needs a reviewed migration that does not exist. design.md rule 4 pins core.city in the DDL. The scope is 10 cities for Q1 2024. (3) The failure is loud. parse_weather raises ValueError, and the finding itself says \"no data lost\". Nothing is silently dropped. Adding a city would need a refetch of the full range anyway, which `backfill.py --refetch` already does. One line in the design doc would cover that case. It is not a code change, and it should not be treated as a finding.",
+    "severity_if_real": "low",
+    "simpler_fix": "None needed. Optionally add one sentence to design.md rule 4: a new city needs a migration plus `backfill.py --refetch` over the full range."
+   }
+  ]
+ },
+ {
+  "id": "stage-not-inspectable",
+  "title": "Counted rejects have no per-row evidence",
+  "severity": "low",
+  "evidence": "parse.py parse_weather and parse_quakes return only an int for `rejected`. ops.run_log stores the count only; ops.alert is written only on audit failure. For weather the bad hourly row is skipped, then the 240-row audit fails, so stage never contains the rejected row. The raw file is intact (data/raw/<source>/<ds>.<sha8>.json.gz), but nothing names the offending hour or event id.",
+  "impact": "An operator told 'rows_rejected=1' must unzip the file and re-run the parser by hand to find which record. Currently 0 parse rejects exist in the warehouse, so this is a diagnosability gap, not a loss.",
+  "smallest_fix": "Have both parsers return a short list of (index or id, error) for rejects and put the first 5 in the log line or ops.alert detail.",
+  "lens": "data-loss",
+  "votes": [
+   {
+    "reason": "Reproduced in code. parse_weather and parse_quakes (src/replay/parse.py) only increment an int `rejected`, and jobs.py _log_run writes only the count to ops.run_log. The only ops.alert writes are on audit failure and run_failed. Nothing records which hour or event id was rejected, and the raw file stays intact, so the data can be recovered. Impact is limited to diagnosability, as the finding says. Small nuance: a rejected quake feature does not trip an audit, so it is dropped with only a count logged.",
+    "refuted": false,
+    "severity_if_real": "low",
+    "simpler_fix": "Collect the first few rejected identifiers (feature id or hour index plus the error) in the parsers and put them in the log line or ops.alert detail. Or document the manual unzip-and-reparse step in the runbook."
+   },
+   {
+    "refuted": true,
+    "reason": "The finding is accurate but it describes a diagnosability nice-to-have, not data loss or a crash, and the finding itself concedes this. I read parse.py and design.md. Both parsers do return only a bare int for rejects, and a reject is silently counted. Four things argue against the fix for this project. (1) Rejects are not silent loss. Weather rejects drop a row, so the 240-row audit fails, publish is blocked and ops.alert fires. The raw file is content-addressed and intact, and the design doc says stage keeps the rejected candidate for diagnosis. Quake rejects land in rows_rejected, which the R7 check constraint ties to the other counts. (2) The warehouse currently has 0 parse rejects, and the sources are fixed: 10 cities, Q1 2024, M2.5+ quakes, with archived history that does not change. A malformed record is very unlikely to appear. (3) If it does appear, the raw gz can be opened and the parser re-run in a few minutes. That is acceptable for a local single-operator project under a '100x simple' motto. (4) The proposed fix changes the return signature of both parsers, which touches jobs.py call sites (lines 289 and 312) and the unit tests, to feed log text the project has no stated need for. I did not check whether any of this is already handled elsewhere. If anyone wants it, a smaller option is to log the index or event_id inside the existing except blocks with logging.warning and leave the return types alone.",
+    "severity_if_real": "low",
+    "simpler_fix": "Skip it. If wanted, add one logging.warning(...) with the hour index or event_id inside each existing except branch in parse.py (about 2 lines) and leave the return signatures unchanged."
+   }
+  ]
+ },
+ {
+  "id": "bad-body-landed-before-validation",
+  "title": "A 200 with HTML, truncated JSON or a changed top-level shape is written to the raw store before any parse, and then poisons the day",
+  "severity": "high",
+  "evidence": "src/replay/jobs.py _land(): `if refetch or not store.files(...): store.land(source, ds, fetch())`. sources.get() returns response.content with no content check. src/replay/raw.py land() writes the file and inserts the raw.landed_file row. Experiment $S/exp.py (S=/tmp/claude-1000/-home-user-Downloads-Vertical/e3218ba9-494d-4f99-93ef-aa430f597461/scratchpad/m5): b'<html>maintenance</html>' is returned by fetch_quakes, lands as usgs/2024-01-15.596dfa6a.json.gz, and parse_quakes and parse_weather then raise JSONDecodeError. Truncated JSON gives JSONDecodeError. A body without 'features' gives ValueError 'not a GeoJSON FeatureCollection'. Weather with a renamed hourly key gives ValueError 'no usable hourly block'. Tests: test_quake_contract_break_raises and test_weather_contract_break_raises (tests/unit/test_parse.py) only prove the parser raises. No test lands a bad body and then retries or refetches. test_a_corrupt_raw_file_logs_a_failed_run_alerts_and_reraises (tests/integration/test_jobs.py) covers a corrupt file on disk, not a bad body from the API.",
+  "impact": "The failed load is only half of it. Airflow's 2 retries of `land` do nothing, because store.files() is already non-empty and no fetch happens. Weather needs a manual --refetch to get past it. Quakes stage reads EVERY landed file for the day (QuakeJob.stage), so the bad file raises in every future run, and --refetch cannot fix it. The day stays stuck until someone deletes the file and its raw.landed_file row by hand. A maintenance page from USGS or Open-Meteo, or one cut-off response, permanently blocks that quake day. Nothing in the docs or tests says how to recover.",
+  "smallest_fix": "Validate before landing. In _land(), run json.loads on the fetched bytes, or the whole parse_* function, and raise before store.land() when it fails. The Airflow retry then refetches, and no bad file is ever registered. About 2 lines plus one test with a MockTransport returning HTML.",
+  "lens": "break-it",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "Reproduced by reading the code. _land() calls store.land(fetch()) with no content check, and sources.get() returns raw response.content after only raise_for_status. RawStore.land() writes the file and inserts the raw.landed_file row with no validation. A later retry sees store.files() non-empty and skips the fetch. QuakeJob.stage reads every landed file for the day and calls parse_quakes on each. A refetch only adds another file and never removes the bad one, so the bad file raises in every later run. Weather stage reads only the latest file, so a --refetch can recover it. The finding is correct that quakes are permanently stuck until someone deletes the file and its row by hand. design.md says \"operator refetches\" for a corrupt file, which does not cover this case. I did not run the live experiment. The code paths are unambiguous. A 200 with HTML or truncated JSON is plausible from a proxy or a maintenance page.",
+    "severity_if_real": "high",
+    "simpler_fix": "In _land(), run json.loads on the fetched bytes before store.land() (or call the parse function) and raise on failure. The Airflow retry then refetches, and no bad file is registered."
+   },
+   {
+    "refuted": false,
+    "reason": "I read the code and the finding holds. _land() calls store.land(fetch()) with no content check, and sources.get() returns response.content after raise_for_status only. RawStore.land() writes the file and commits a raw.landed_file row. A later retry of land finds store.files() non-empty and does not refetch. QuakeJob.stage reads every landed file for the day, so one bad file fails every later run, and --refetch only adds a file next to it. The day stays blocked until someone deletes the file and its row by hand. This is a permanent stuck state, not just a failed run. The likelihood is lower than the finding implies. httpx raises on a body that ends before its Content-Length, and that error is already retried as a TransportError. So truncation is mostly covered, and a 200 with an HTML maintenance page is the main case left. Weather is recoverable with --refetch. Only the quake day is truly stuck. The fix is small, in keeping with the 100x-simple motto, and does not add machinery.",
+    "severity_if_real": "medium",
+    "simpler_fix": "In _land(), run the matching parse_* (or at least json.loads) on the fetched bytes before store.land(), and raise on failure. This is about 2 lines plus one MockTransport test. Severity is medium rather than high because the trigger is rare, and a real truncation is already caught by httpx."
+   }
+  ]
+ },
+ {
+  "id": "all-features-rejected-publishes-empty-day",
+  "title": "Feature-level schema drift in the quake feed rejects every feature and still publishes an empty, 'successful' day",
+  "severity": "medium",
+  "evidence": "src/replay/parse.py parse_quakes() catches KeyError/TypeError/ValueError per feature and only counts `rejected`. Experiment: 5 features with 'updated' renamed to 'updatedAt' returns ([], 5) with no exception. dq/checks/stage.quake_event has only in_window.sql and valid_row.sql, and neither looks at the reject count. Volume is monitor-only (docs/design.md R12). test_an_empty_quake_day_publishes_and_only_raises_a_volume_alert (tests/integration/test_jobs.py ~line 309) shows an empty day publishes. test_quake_rejects_missing_id_or_updated_before_dedup and test_quake_rejects_non_numeric_measure_and_missing_geometry (tests/unit/test_parse.py) cover only 1-2 bad features among good ones. Nothing covers 100% rejected.",
+  "impact": "If USGS renames or moves properties.updated, properties.time or geometry.coordinates, all features are rejected. The run is logged as 'published' with rows_read=N, written=0, rejected=N. The only signal is a volume alert, which the design explicitly keeps from blocking. The day goes into core as 0 events, and marts publish quake_daily with events=0. The wrong data looks like a quiet day, and since the hash is stable, reruns agree with it. Weather does not have this hole, because its completeness check fails.",
+  "smallest_fix": "In QuakeJob.stage (or parse_quakes), raise ValueError when rejected > 0 and written == 0, or when rejected exceeds a small fraction of read, for example more than 5 percent. About 2 lines plus one test.",
+  "lens": "break-it",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "I re-checked the code and the finding holds. parse_quakes catches KeyError, TypeError, ValueError and ArithmeticError per feature and only increments `rejected` (parse.py lines 134-138). It raises only when the document is not a FeatureCollection. QuakeJob.stage (jobs.py 306-321) sums the per-file reject counts and returns Staged(read, written=0, rejected=N). It has no guard on rejected versus written. The audits for stage.quake_event are in_window.sql and valid_row.sql. Both select only from stage rows, so with zero staged rows they return nothing and the audit passes. run() then publishes and logs 'published'. docs/design.md line 162 confirms that volume is monitor-only (R12) and that a zero-event quake day publishes. So a USGS rename of a required property such as `updated` makes every feature fail, and the day publishes as an empty quiet day. Weather has a completeness check that catches this, quakes do not. I did not run the experiment myself. The code path is unambiguous.",
+    "severity_if_real": "medium",
+    "simpler_fix": "In QuakeJob.stage, after the loop, add `if rejected and not written: raise ValueError(f\"quakes {ds}: all {read} features rejected\")`. Add one unit or integration test. Check this guard against the R7 run_log invariant handling, because the failed path logs through the except branch with the zeroed Staged."
+   },
+   {
+    "refuted": false,
+    "reason": "Confirmed in code. parse_quakes (parse.py 132-142) swallows KeyError/TypeError/ValueError per feature and only counts rejected. QuakeJob.stage (jobs.py 305-321) has no guard on rejected versus written. The only audits are in_window and valid_row, which pass on zero rows. docs/design.md says a zero-event quake day publishes, and volume is monitor-only (R12). So a USGS rename of properties.updated, time or coordinates would publish an empty \"successful\" day with rejected=N. The quake mart then has no row for it, and the stable hash makes reruns agree. This is silent wrong data for a pipeline whose point is correct replay. The risk is a real API drift, not rare noise. The fix is tiny, so it is not over-engineering. The weather path already fails loudly on the equivalent drift.",
+    "severity_if_real": "medium",
+    "simpler_fix": "Fail only on total rejection, with no percentage threshold. In QuakeJob.stage, after the loop, add: if read and not written: raise ValueError(f\"quakes {ds}: all {read} features rejected\"). This is one line plus one test. It leaves legitimately empty days (read == 0) publishing as the design intends."
+   }
+  ]
+ },
+ {
+  "id": "quake-endtime-is-inclusive",
+  "title": "fetch_quakes sends endtime=ds+1 but USGS endtime is inclusive, and the in_window audit is end-exclusive",
+  "severity": "medium",
+  "evidence": "src/replay/sources.py fetch_quakes(): `\"endtime\": (ds + timedelta(days=1)).isoformat()`. Official FDSN page https://earthquake.usgs.gov/fdsnws/event/1/ (fetched live): endtime = 'Limit to events on or before the specified end time. ... Unless a timezone is specified, UTC is assumed.' dq/checks/stage.quake_event/in_window.sql flags `origin_ts_utc >= ds + 1`. test_quake_in_window_flags_end_exclusive (tests/integration/test_dq.py) tests the check, not the request. test_quakes_ask_for_the_utc_day_window_and_send_a_generic_user_agent (tests/unit/test_sources.py) only pins the parameter string. Whether USGS returns an event at exactly T+1 00:00:00.000 is not live-tested (unverified), but the documented semantics say it would.",
+  "impact": "An event with origin time exactly 00:00:00.000 UTC on day ds+1 is returned in day ds's file. The audit then fails on in_window with AuditFailed, and every rerun and refetch returns the same bytes, so ds can never publish. It is rare (order of 1e-5 per day) but permanent and needs a hand fix. It is a one-off hit from a boundary, not drift.",
+  "smallest_fix": "Make endtime exclusive in practice by sending (ds + 1 day) minus 1 ms, for example f\"{ds}T23:59:59.999\", or drop events with origin >= ds+1 in parse. Add a unit test on the params.",
+  "lens": "break-it",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "Code confirmed. fetch_quakes sends endtime=ds+1 as a date-only string. The USGS docs say endtime is \"on or before\". parse.py does not filter by window. in_window.sql is end-exclusive: it flags origin >= ds+1. A midnight event on ds+1 would therefore land in ds's file and fail the audit on every rerun. Live checks did not hit a midnight event, so that case is still unverified. They did show the end bound is loose: endtime=...07:10:09.475 still returned the event at .476, and the .476 bound returned it too. That suggests the cutoff is not strictly exclusive at millisecond precision. The probability is tiny (about 1e-5 per day), but the failure is permanent and needs a hand fix.",
+    "severity_if_real": "low",
+    "simpler_fix": "Drop events with origin >= ds+1 at parse or land time. Alternatively send endtime={ds}T23:59:59.999, but the live loose-bound result makes that less reliable than a client-side filter."
+   },
+   {
+    "refuted": false,
+    "reason": "Confirmed live against USGS. Endtime is inclusive. An event with time 1703409836000 (2023-12-24T09:23:56.000) is returned for endtime=09:23:56 and is not returned for endtime=09:23:55. So an event at exactly ds+1 00:00:00.000 would land in day ds's file. The in_window audit (origin >= ds+1) would then fail it, and refetching returns the same bytes, so ds stays blocked until someone fixes it by hand. That is a permanent block, not drift. It is very rare. Rough estimate: whole-second origins are a small share of events, and about 50 M2.5+ events occur per day. That gives about 1e-6 to 1e-5 per day, or about 1e-4 over Q1. Rarity does not refute it, since the failure is a blocked publish.\n\nThe suggested fix is unsafe. USGS endtime appears to be truncated to whole seconds: an event at 00:03:15.140 was not returned for endtime=...00:03:15.141, 15.140 or 15.139, but was returned for endtime=00:03:16. Sending ds T23:59:59.999 would therefore act as 23:59:59 and silently drop events in the last second of the day, which is real data loss. Do not apply that fix as written.\n\nSeverity is low: it is a rare boundary case with a tiny fix.",
+    "severity_if_real": "low",
+    "simpler_fix": "Keep endtime=ds+1 as it is. Drop features whose origin time is >= ds+1 00:00:00 UTC in the quake parse or land step, so the day's file stays correct. That is a one-line filter plus one unit test. If you would rather not change the code, add a design.md note that the boundary case is accepted and that the audit failure for it needs a manual fix. Do not use the T23:59:59.999 endtime."
+   }
+  ]
+ },
+ {
+  "id": "raw-file-missing-or-corrupt-has-no-recovery-path",
+  "title": "Deleted raw file with a surviving landed_file row, and corrupt files seen by adopt(), are unhandled or untested",
+  "severity": "medium",
+  "evidence": "src/replay/raw.py adopt(): gzip.decompress is not wrapped. Experiment: junk bytes in a name-matching file raise BadGzipFile, a truncated gzip raises EOFError, both unwrapped (not RawIntegrityError). adopt() runs first in _land(), so the `land` task fails before any read. RawStore.read() does wrap FileNotFoundError and corruption as RawIntegrityError, and test_read_fails_on_a_flipped_byte, test_read_fails_on_a_valid_gzip_with_other_content (tests/unit/test_raw.py) and test_a_corrupt_raw_file_logs_a_failed_run_alerts_and_reraises (tests/integration/test_jobs.py) cover corruption on read. No test deletes the file while its row stays. RawStore.land(): `if not path.exists()` means an existing corrupt file at the right name is never rewritten, and its row is inserted anyway.",
+  "impact": "File deleted, row kept: _land() sees store.files() non-empty and does not refetch. stage raises RawIntegrityError('unreadable') on every run and Airflow retries cannot heal it. `--refetch` heals it only if the new bytes are byte-identical (the file is rewritten at the same name). If the bytes differ (a new quake revision), the old row still points at the missing file. Quake stage reads all files, so the day stays failed. Weather uses only the latest file and survives. Corrupt file on disk: adopt()/land() surface a raw BadGzipFile or EOFError that is not wrapped as RawIntegrityError. Operators get an unclear error and no documented fix.",
+  "smallest_fix": "Reuse the existing error type. Wrap the decompress in adopt() with the same `except (OSError, EOFError, zlib.error) -> RawIntegrityError` that read() has. In land(), treat a path that exists but fails a sha check as missing and rewrite it. Add a 4-line test that deletes the file and expects RawIntegrityError. Document the manual fix: delete the bad row and file, then refetch.",
+  "lens": "break-it",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "I read src/replay/raw.py and jobs.py and the code matches the finding. adopt() calls gzip.decompress with no try/except. A junk or truncated file whose name matches therefore raises BadGzipFile or EOFError, not RawIntegrityError. read() does wrap these. _land() calls adopt() first and only refetches when store.files() is empty or refetch is set. If a file is deleted while its landed_file row stays, the day is never refetched and stage fails on every retry. A plain --refetch lands new bytes under a new sha-based name. It heals the day only if those bytes are identical to the old ones. Otherwise the old row still points at the missing file, and quake stage, which reads all files, stays failed. land() also skips writing when the path exists, so a corrupt file at the right name is kept. I did not run the experiment myself, so the exact exception types for junk and truncated gzip rely on the audit's experiment. The failure is loud, not silent data loss, and it needs an operator or disk fault to trigger. The real impact is a stuck day with no documented fix, plus an unclear error from adopt().",
+    "severity_if_real": "low",
+    "simpler_fix": "Catch (OSError, EOFError, zlib.error) in adopt() and raise RawIntegrityError, matching read(). Document the manual fix: delete the bad landed_file row and the file, then rerun land. Skip the land() rewrite logic and keep it to this one change."
+   },
+   {
+    "refuted": false,
+    "reason": "I read raw.py, `_land` in jobs.py and docs/design.md. The finding holds for the gap it names. adopt() calls gzip.decompress with no try/except, so a corrupt name-matching file raises a raw BadGzipFile or EOFError on every `land`, including `--refetch`, because `_land` runs adopt() first. land() skips the write when the path exists, so a corrupt file at the right name is never rewritten. A deleted file whose row survives is not recovered either: `_land` sees files() non-empty and does not refetch. The design.md failure table (line 180) says \"Corrupt raw file ... operator refetches\". That recovery does not work, so the documented fix is false. This is a real gap, though the trigger is rare on a local disk (manual deletion or disk damage). The tests already cover corruption on read. I did not run the failure cases myself. I checked the code paths by reading them. The finding's evidence reports an experiment for the junk and truncated cases. Severity is low to medium, not high. The cost is one failed quake day, the recovery is manual, and nothing wrong gets published. Neither the failure nor the fix is over-engineering. The smallest fix is a few lines. The proposed fix to rewrite a file that fails its sha check is slightly more than the project needs.",
+    "severity_if_real": "low",
+    "simpler_fix": "Wrap the decompress in adopt() with `except (OSError, EOFError, zlib.error)` raising RawIntegrityError, as read() does. Then fix the recovery claim in design.md line 180 to say \"delete the bad row and file, then refetch\". Skip the land() rewrite logic."
+   }
+  ]
+ },
+ {
+  "id": "adopt-rebuild-reorders-weather-latest",
+  "title": "After raw.landed_file is rebuilt by adopt(), weather 'latest file' is the highest sha8 name, not the real latest fetch",
+  "severity": "low",
+  "evidence": "src/replay/jobs.py LATEST_WEATHER_FILE orders by `landed_at desc, sha256 desc`. raw.landed_at defaults to now() (sql/migrations/001_init.sql line 13). RawStore.adopt() lands files in sorted file-name order, one commit each, so landed_at follows name order. docs/design.md lines ~250-253 already state this limit in words. tests/integration/test_jobs.py::test_landing_adopts_an_unregistered_file_instead_of_fetching covers a single file only. No test covers adopt with two weather files for one day.",
+  "impact": "If landed_file is truncated or lost and a day holds two weather files (for example the null-bearing original and the refetched recovery), the older, null-bearing file can come back as 'latest'. The load then either fails the audit or silently publishes the older ERA5 values with a different hash than before. This only hits after DB loss, and the design already accepts it, but there is no test that pins the behaviour.",
+  "smallest_fix": "Either keep it as a documented limit and add one test that asserts the current behaviour, or have adopt() set landed_at from the file mtime. The mtime option is 1 line, but copies lose mtimes.",
+  "lens": "break-it",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "It reproduces from the code. LATEST_WEATHER_FILE orders by landed_at desc, then sha256 desc (jobs.py:59). adopt() (raw.py:48-53) iterates sorted file names and calls land(), and each land() commits an insert that uses the default now(). So landed_at follows name order, which is the sha8 order. The only test that mentions adopt is test_landing_adopts_an_unregistered_file_instead_of_fetching, which uses a single file. docs/design.md R18 states the limit in words. It is real but narrow: it only happens after landed_file is lost, and the doc accepts it. The loaded older file could silently publish different values.",
+    "severity_if_real": "low",
+    "simpler_fix": "Keep it as a documented limit and add one integration test that adopts two weather files for one day and asserts the name-order pick. Do not use mtime, because copies lose it."
+   },
+   {
+    "refuted": true,
+    "reason": "The finding is accurate but already handled. docs/design.md R18 states this limit in words: if raw.landed_file is lost and rebuilt by adopt(), landed_at follows file-name order, so a day with two weather files picks by name. R18 also says it lifts only with a landing sequence kept on disk. I checked the code. LATEST_WEATHER_FILE orders by `landed_at desc, sha256 collate \"C\" desc`, and adopt() lands files in sorted name order. That matches the finding. The trigger needs three things together: the raw table is lost, the day holds two weather files, and the older null-bearing file sorts later by sha8. The null-bearing file would then most likely fail the audit rather than publish silently. That is a loud failure, not silent data loss. For this project (local, 10 cities, Q1 2024, one refetch recovery path) the risk is very low. The finding's own mtime fix is unreliable because copies lose mtimes. A real fix would need an on-disk landing sequence, which is over-engineering for the 100x-simple motto. The only residual gap is a missing test that pins the documented behaviour. That is a nice-to-have and not a defect.",
+    "severity_if_real": "low",
+    "simpler_fix": "Keep the documented R18 limit. Optionally add one integration test that adopts two weather files for one day and asserts the name-order pick. Do not add mtime or a landing-sequence mechanism."
+   }
+  ]
+ },
+ {
+  "id": "failure-handler-masks-on-dead-connection",
+  "title": "Postgres restart mid-run: the except handler in PartitionJob.run writes to the dead connection, so the 'failed' run_log row and run_failed alert are lost",
+  "severity": "low",
+  "evidence": "src/replay/jobs.py run(): `except Exception as exc: self._alert(conn, ...); self._log_run(conn, ..., 'failed', staged); raise`. After a server restart the connection is closed, so _alert/_log_run raise OperationalError inside the handler and replace the original exception. Not run against the warehouse (forbidden); this is code reading only. No test restarts or kills the connection. test_a_load_that_dies_before_commit_leaves_the_published_day_and_a_rerun_matches_it (tests/integration/test_drills.py) covers a death before commit, and test_a_second_writer_of_the_same_day_waits_on_the_lock (tests/integration/test_jobs.py) covers the lock. The session advisory lock is dropped by the server on disconnect, so there is no stuck lock, and stage and publish are separate transactions, so there is no half-published data.",
+  "impact": "Data stays correct and Airflow retries the task, but the run_log shows no 'failed' row and ops.alert shows no run_failed for that try. The only trace is Airflow's task_failure_alert callback and a chained traceback. Low severity because the data is safe.",
+  "smallest_fix": "Wrap the alert and log calls in the handler in `try/except psycopg.Error: log.exception(...)`, as QuakeJob.run already does for the monitor. Add one test with a closed connection.",
+  "lens": "break-it",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "Reproduced by reading src/replay/jobs.py. The `except Exception` handler at lines 222-227 calls `self._alert(conn, ...)` and then `self._log_run(conn, ..., \"failed\", staged)`, both unguarded. `_log_run` is a plain `conn.execute(\"insert into ops.run_log ...\")`. If Postgres restarts mid-run, the autocommit connection is dead. The insert then raises `OperationalError` inside the handler, so the original exception is only chained as `__context__`. No 'failed' row is written, and `Monitor.report` writes through the same connection, so the alert is lost as well. The `raise` on line 227 is never reached. The task still fails, so Airflow retries it. `QuakeJob.run` (lines 339-342) already guards its post-publish monitor call with `except psycopg.Error`, so the proposed fix matches an existing pattern in the file. I did not run it against the warehouse, as instructed. The claims that data stays safe and the advisory lock is dropped on disconnect follow from the code structure (separate transactions, session lock) and from the documented Postgres behaviour. Impact is limited to the run_log and ops.alert audit trail, so low severity stands.",
+    "severity_if_real": "low",
+    "simpler_fix": "Wrap the `_alert` and `_log_run` calls in the handler in `try: ... except psycopg.Error: log.exception(\"run %s: could not record failure\", ds)` so the original exception still propagates. Add one test that closes the connection and checks the original error type is raised."
+   },
+   {
+    "refuted": true,
+    "reason": "I read the code in jobs.py (run, lines 222-228) and it matches the finding. It still doesn't matter for this project, and the proposed fix doesn't deliver what the finding claims.\n- The missing 'failed' run_log row and run_failed alert can't be recovered on a dead connection. A try/except around _alert and _log_run would still not write them, because the DB is unreachable. All it does is stop OperationalError from replacing the original exception.\n- Even without the fix, the handler raises. The original error is chained as __context__, so the task still fails, Airflow retries it, and the retry gets its own run_log row.\n- Airflow's on_failure_callback is task_failure_alert. dags/weather_hourly.py, quake_events.py and daily_marts.py all set it, so the failure is still reported.\n- No data is lost. The finding itself says the advisory lock is released on disconnect, and stage and publish are separate transactions.\n- The failure needs a Postgres restart in the middle of a run. That is rare for a local, 10-city, Q1 2024 setup.\n- I did not run the restart scenario against the warehouse, which was forbidden.",
+    "severity_if_real": "low",
+    "simpler_fix": "None needed. If you want one, wrap the handler's _alert and _log_run in try/except psycopg.Error with log.exception, so the original traceback stays on top. It will not restore the lost rows."
+   }
+  ]
+ },
+ {
+  "id": "decoding-error-not-retried",
+  "title": "httpx.DecodingError (bad Content-Encoding) is not retried, and a 429 storm costs 15 calls",
+  "severity": "low",
+  "evidence": "Experiment: sources.retryable(httpx.DecodingError('x')) is False, RemoteProtocolError and ConnectTimeout are True. A 200 with 'content-encoding: gzip' and garbage body raises DecodingError on the first try. 429 storm with an HTTP-date Retry-After: 5 calls, waits [1.8, 2.7, 4.6, 8.4], so the date form is ignored and falls back to backoff (src/replay/sources.py wait() uses `after.isdigit()`). Covered: test_gives_up_after_five_attempts_with_the_last_status, test_5xx_and_timeouts_are_retried_with_growing_backoff, test_a_huge_retry_after_is_capped_at_60_seconds, test_a_400_is_not_retried (tests/unit/test_sources.py). Airflow default_args retries=2 with a 1 min delay (dags/weather_hourly.py, dags/quake_events.py) gives 3 x 5 = 15 requests inside a few minutes. The Open-Meteo rate limit numbers were not checked against open-meteo.com/en/terms in this run (unverified).",
+  "impact": "A transient corrupt-encoding response fails the attempt, but the Airflow task retry covers it, so the cost is one extra task retry. A long 429 period gets 15 calls with little spacing, which may extend the throttling. The HTTP-date form of Retry-After is not honoured, but backoff still applies.",
+  "smallest_fix": "Change `isinstance(exc, httpx.TransportError)` to `isinstance(exc, httpx.TransportError | httpx.DecodingError)`. Optionally raise the Airflow retry_delay to 5 min. No other change needed.",
+  "lens": "break-it",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "Reproduced. In sources.py, retryable() ends with isinstance(exc, httpx.TransportError). I checked the installed httpx MRO. DecodingError subclasses RequestError, not TransportError, so it is not retried. The Retry-After code uses `after.isdigit()`, so an HTTP-date value falls back to backoff. ATTEMPTS=5 and the DAGs' retries=2 give 15 calls at most. The impact is correctly rated low: the Airflow task retry covers a decode error, and the 429 case still gets backoff. I did not check the Open-Meteo rate-limit numbers (unverified).",
+    "severity_if_real": "low",
+    "simpler_fix": "Change the last line of retryable() to `isinstance(exc, httpx.TransportError | httpx.DecodingError)`. The HTTP-date form of Retry-After can stay unhandled."
+   },
+   {
+    "refuted": true,
+    "reason": "I checked src/replay/sources.py. retryable() does return False for httpx.DecodingError, as the finding says. A bad Content-Encoding on a 200 from Open-Meteo or USGS is not a realistic failure for a local project with 10 cities and Q1 2024 data. If it did happen, it would fail only that attempt, and the Airflow task retries (retries=2, delay 1 min, in all three DAGs) would cover it. No data is lost and nothing crashes silently. The HTTP-date form of Retry-After is ignored, but wait() falls back to exponential backoff and caps Retry-After at 60 s. The 15-call cost needs a sustained 429 period, which is a rate-limit edge case. The impact text itself calls this low and says no other change is needed. Neither APIs' docs nor the rate-limit numbers were checked, so those parts stay unverified. The one-line fix would be harmless, but it adds a speculative case and does not justify a finding.",
+    "severity_if_real": "low",
+    "simpler_fix": "No change needed. If wanted, widen the isinstance check to `httpx.TransportError | httpx.DecodingError`, which is a one-line edit."
+   }
+  ]
+ },
+ {
+  "id": "replay-no-adopt",
+  "title": "--replay cannot rebuild raw.landed_file from disk, so the wipe-and-replay case fails",
+  "severity": "high",
+  "evidence": "dags/weather_hourly.py:26-27 and dags/quake_events.py:26-27 skip the whole land task in replay. The only adopt call is in _land (src/replay/jobs.py:~120), which is inside land. WeatherJob.stage (jobs.py:~228) and QuakeJob.stage read only raw.landed_file and raise 'no landed file' when it is empty. docs/runbook.md Replay section covers only truncating ops.applied_file.",
+  "impact": "If raw.landed_file is lost along with core and ops (Postgres volume wiped, which is the user's main replay scenario), --replay fails on every day even though the 186 files are intact on disk. The only workaround is a non-replay run. That run calls land and can fetch from the API if one file is missing, which is the thing replay must not do.",
+  "smallest_fix": "Add a replay-only land path. When params.replay is true, run store.adopt(source, ds) with no fetch, and fail if store.files() is empty. Keep the skip-nothing DAG shape, or make a small 'adopt' task.",
+  "lens": "replay-from-raw",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "The finding reproduces from the code. Both DAGs raise AirflowSkipException in `land` when `params[\"replay\"]` is true (weather_hourly.py:28-29, quake_events.py:28-29). The only `store.adopt` call is inside `_land` (jobs.py:143), which only `land_weather` and `land_quakes` call. `WeatherJob.stage` reads only `raw.landed_file` via LATEST_WEATHER_FILE and raises \"no landed file\" when it is empty (jobs.py:286). `QuakeJob.stage` calls `store.files(\"usgs\", ds)`, which also reads only the table, and raises the same error (jobs.py:310). `RawStore.files` is a plain select on `raw.landed_file`, so nothing on the replay path rebuilds the table from disk. docs/runbook.md:52-59 covers only truncating `ops.applied_file` and says replay \"brings back anything erased from core but not from raw\". design.md:252-254 explicitly expects `raw.landed_file` to be rebuilt by `adopt` from disk, but replay has no way to run it. The raw table sits in the same Postgres as core, so a wiped volume loses both while the files on disk survive. I did not run a live replay, and I did not check whether the 186 files exist or whether migrations recreate the table. The `--replay` DAG param also cannot reach `adopt` any other way. A plain non-replay run would call `land`, which adopts first and could fetch if a file is missing. Impact is as stated: a failed replay in the main wipe scenario, not data loss.",
+    "severity_if_real": "medium",
+    "simpler_fix": "In the `land` task, when `params[\"replay\"]` is true, call `RawStore.adopt(source, ds)` and raise if `store.files(source, ds)` is empty. Do not fetch and do not skip. This is about 3 lines per DAG, and the DAG shape stays the same. The runbook line \"land is skipped\" would need updating."
+   },
+   {
+    "refuted": false,
+    "reason": "The gap is real. In replay, land is skipped in both DAGs (weather_hourly.py:26-27). The only store.adopt call is inside _land (jobs.py:143). WeatherJob.stage (jobs.py:286) raises \"no landed file\" when raw.landed_file has no row, and QuakeJob.stage (:310) does the same. The runbook's Replay section covers only truncating ops.applied_file. It says nothing about rebuilding raw.landed_file. design.md:189 claims \"RPO 0, replay rebuilds every layer from raw\", and a wiped Postgres volume is the obvious case that claim has to cover. The finding overstates two things. First, there is no data loss. The files stay on disk, and replay fails loudly on every day. Second, the workaround is safer than the finding says. A plain non-replay run calls adopt first, and _land fetches only when no file exists for that day. With all 186 files intact, a plain run adopts them and makes no API call. A fetch happens only if a file is really missing, and then fetching is arguably correct. So this is a recovery-path gap with an easy workaround, not a crash or data-loss bug. I would rate it medium, not high. Fixing it or documenting the workaround is worth doing.",
+    "severity_if_real": "medium",
+    "simpler_fix": "Smallest option: in land(), when params.replay is true, call store.adopt(source, ds) and raise if store.files() is empty, instead of skipping the task. If the user prefers zero code, add one runbook line: after a wipe, run a plain (non-replay) backfill, which adopts files from disk and fetches only for days with no file."
+   }
+  ]
+ },
+ {
+  "id": "empty-core-replay-not-evidenced",
+  "title": "Replay from an emptied core/ops is documented but never run",
+  "severity": "medium",
+  "evidence": "README.md:26 says replay ran into a populated warehouse for weather and marts only and was never run from an empty core. docs/runbook.md Replay mentions truncating ops.applied_file but no tested procedure. Quakes were never replayed (04-replay.md replays weather and marts; README:188).",
+  "impact": "The recovery path the user asked for (wipe core/ops, rebuild from raw alone) is unproven. It is exposed to the raw.landed_file gap above and to the R17 digest ordering. Quake replay is also unproven.",
+  "smallest_fix": "Run once on a 3-day range in a scratch database (not the live warehouse). Truncate core, stage, mart, ops and raw.landed_file, run the fixed replay for both cores and marts, and compare the four snapshot hashes. Put it in docs/evidence/M5 and add a runbook section.",
+  "lens": "replay-from-raw",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "The finding reproduces. README.md:26-27 says replay ran into a populated warehouse for weather and marts only and was never run from an empty core. README:188 says quakes were not replayed. docs/runbook.md:56-59 mentions truncating ops.applied_file for an emptied core, but I found no test or evidence of that procedure. A grep for truncate in tests and docs/evidence hit only tests/conftest.py, which is test cleanup. The raw.landed_file dependency is real. LATEST_WEATHER_FILE in jobs.py:55-61 reads raw.landed_file, and replay \"reads raw.landed_file\" per the runbook. So if landed_file is truncated, nothing indexes the raw files on disk, and the runbook has no rescan step. The gap is already disclosed honestly in the README, which lowers its severity. It is still an unproven recovery path, not a crash or data loss that happens today. I did not run the proposed scratch-DB replay, so I cannot say whether it would pass.",
+    "severity_if_real": "low",
+    "simpler_fix": "Add a runbook note that raw.landed_file must be rebuilt from data/raw/*.json.gz before an empty-core replay, and run one 3-day scratch-DB replay (weather and quakes) to check it. Do not build new tooling."
+   },
+   {
+    "refuted": false,
+    "reason": "The gap is real, but it is an evidence gap and not a bug. README:26 and docs/design.md:245 both say replay was never run from an empty core. runbook.md:52-59 gives the procedure (replay with `--replay`, plus `truncate ops.applied_file`) but it was never run end to end. I did not run anything. Wipe core/ops and rebuild from raw is the recovery path the user asked for, and quake replay has no evidence at all. Integration tests such as test_jobs.py already run load from a fresh database, so the individual steps are partly covered. The honest caveat in the README keeps this from being a hidden defect, so it is not high severity.",
+    "severity_if_real": "medium",
+    "simpler_fix": "Skip the scratch database, the Airflow run and the new runbook section. Add one integration test with the existing db and store fixtures. It lands 3 weather days and 3 quake days, runs the jobs and records the four snapshot hashes. It then truncates core, stage, mart, ops and raw.landed_file, re-registers the raw files, replays, and asserts the hashes are equal. Update the README caveat and the runbook line to cite the test."
+   }
+  ]
+ },
+ {
+  "id": "raw-not-enforced-immutable",
+  "title": "Raw immutability is by convention only; no manifest, checksum list or permission guard",
+  "severity": "medium",
+  "evidence": "No code path deletes raw (grep for unlink, remove, rmtree, os.replace found only the tmp-to-final os.replace in raw.py:38, guarded by `if not path.exists()`). RawStore.read re-verifies the sha256. But data/ is in .gitignore, the files are rw-rw-r--, and the compose mount is a plain ./data bind that is writable. There is no manifest or sha256sum file anywhere in the repo or evidence. I checked all 186 files read-only: names match content, 0 mismatches.",
+  "impact": "The raw set is the single source of truth and is not in git. Loss or silent corruption of a file is detected only when that day is loaded. A deleted file is not detected at all unless a day is replayed, because nothing lists what should exist. docs/evidence has no file list.",
+  "smallest_fix": "Commit a small docs/evidence/M5/raw-manifest.sha256 (186 lines: sha8 name plus sha256 from raw.landed_file), and a 5-line verify script or Makefile target that compares it with disk. Optional: chmod a-w on the files after landing, and mount the raw dir :ro in the scheduler for load-only tasks.",
+  "lens": "replay-from-raw",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "Reproduced. raw.py has only the guarded os.replace and no deletes anywhere in src, dags or scripts. data/ is gitignored, and the compose mount is a plain ./data bind. Files are -rw-rw-r-- (184) or -rw-r--r-- (2). There are 186 files. docs/evidence holds only M3.1 and M3.2, and there is no raw manifest or sha256 file. design.md has no rule on immutability, backup or a manifest. Two details are overstated. First, \"nothing lists what should exist\" is wrong, because the raw.landed_file table (source, ds, sha256, path) is that list. Second, that table lives in a docker volume that is also outside git, so it is not an independent record. A missing file is still only caught when RawStore.read runs for that day. There is no full-set verify command. The risk is real but cheap to bound, and nothing is lost today (the 186 files match their names). Severity is low to medium.",
+    "severity_if_real": "low",
+    "simpler_fix": "Skip the committed manifest, since raw.landed_file already holds the list. Add a small script that loops over raw.landed_file, calls RawStore.read on each row, and exits non-zero on any missing or mismatched file. Optionally chmod a-w the files after landing. If the raw set must survive loss of the docker volume, back up data/raw and the table dump together."
+   },
+   {
+    "reason": "Mostly refuted on this project's scale. (1) The claim that nothing lists what should exist is wrong: raw.landed_file in Postgres records source, ds, sha256, path and bytes_gz for every landed file (raw.py:41, design.md:42). It is already the manifest, and a disk-vs-table comparison is a few lines. (2) Reads re-verify the sha256, and design.md:180 already lists \"Corrupt raw file\" as detected on read. No code path deletes raw. The only filesystem write is the guarded os.replace. The audit itself found 0 mismatches across 186 files. (3) The raw set is about 4 MB and re-fetchable. ERA5 archive data is stable, and design.md:180 and R18 already specify refetch as the recovery, which creates a new content-addressed file. USGS revisions are the only part that might not re-fetch identically, but that is a limit of the source, not of a manifest. (4) The only real gap is that a deleted file goes unnoticed until its day is replayed. This is a local, single-operator project with no deleter in the code, so it is a low-probability accidental `rm`. Committing a 186-line sha256 file would also go stale on every refetch or new day. Making files read-only or mounting :ro for the scheduler is the kind of guard the motto rejects. The finding is not wholly irrelevant, since design.md claims RPO 0 and raw.landed_file lives in the same local Postgres volume. A one-line \"raw is not in git, back it up\" note in docs would cover that.",
+    "refuted": true,
+    "severity_if_real": "low",
+    "simpler_fix": "No code change. Optionally add one sentence to the design.md runbook saying that raw is not in git and should be backed up (for example `tar` of data/raw, about 4 MB). Detecting a deleted file is a `select path from raw.landed_file` compared against `ls data/raw/*`. Skip the committed manifest, chmod and :ro mounts."
+   }
+  ]
+ },
+ {
+  "id": "adopt-loses-order-r18",
+  "title": "Rebuilding raw.landed_file by adopt loses landed_at order and the original ledger",
+  "severity": "low",
+  "evidence": "RawStore.adopt (src/replay/raw.py:44-49) calls land(), which inserts a new row with landed_at = now, in sorted file-name order. LATEST_WEATHER_FILE (jobs.py:~46) picks `order by landed_at desc, sha256 desc`. docs/design.md R18 states the limit and README:42 lists it. Today every weather day has exactly one file (186 files, 0 duplicate ds in open_meteo), so no current day is affected. adopt also does not restore the original landed_at, bytes_gz source or any refetch history.",
+  "impact": "After a rebuild, any day with a refetched second weather file picks the file with the larger sha256 and not the newest one, so the published values can differ from before. Quakes are unaffected, since they merge all files (R16).",
+  "smallest_fix": "Do not build a sequence. Cheapest: have the raw manifest above record landed_at, and have adopt take it from the manifest. Or state in the runbook that days with more than one weather file must be checked after adopt.",
+  "lens": "replay-from-raw",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "It reproduces from the code. RawStore.adopt in raw.py globs the day's files in sorted file-name order and calls land() on each. Each land() commits a separate insert, so landed_at is the rebuild time in name order. LATEST_WEATHER_FILE in jobs.py orders by landed_at desc, then sha256 desc, so after a rebuild a day with two weather files gets the file whose name sorts last, not the newest one. Docs R18 and README already state this limit. I did not run adopt, since the task forbids writing to the warehouse. Open_meteo has 93 files and no duplicate ds, so no current day is affected. The finding itself says so and rates it low. The risk is real but only latent. It is a documented, known limit, not a crash or current data loss. It would only matter after the table is lost and a refetch has happened.",
+    "severity_if_real": "low",
+    "simpler_fix": "Nothing new is needed. The limit is already documented in R18 and the README. Optionally add a runbook line saying to check days with more than one weather file after adopt. Skip the manifest or sequence."
+   },
+   {
+    "reason": "Not refuted, but low and not worth a code fix. Confirmed in code: adopt (raw.py:44-49) goes through land(), which inserts landed_at = now in sorted file-name order. LATEST_WEATHER_FILE (jobs.py:55-61) orders by `landed_at desc, sha256 collate \"C\" desc`. After a rebuild, a day with two weather files would therefore pick the larger sha256, not the newest file. The design doc R18 (~line 252) already states this limit, and the finding says README:42 lists it. I did not open the README or re-count the files. The directory listing showed 93 entries under data/raw/open_meteo, but I did not check how that squares with the finding's 186 files and 0 duplicate days. If every day has one file, no current output changes. This is not data loss. Every file stays on disk and the published hash is still a function of the raw set. The risk only appears if someone refetches a day (R18) and then also loses and rebuilds the table, which is a rare combination in a local project. The manifest-based fix would add a new artifact, which is over-engineering under the 100x-simple motto. The documented limit, plus an optional runbook line to check multi-file days after adopt, is enough.",
+    "refuted": true,
+    "severity_if_real": "low",
+    "simpler_fix": "No code change. The limit is already documented in R18 and README. Optionally add one runbook line: after adopt, check any weather day with more than one file (select ds from raw.landed_file group by 1 having count(*)>1)."
+   }
+  ]
+ },
+ {
+  "id": "backfill-default-calls-api",
+  "title": "Plain backfill of a fresh day calls the API; the runbook does not say how to avoid it",
+  "severity": "low",
+  "evidence": "jobs.py _land fetches when store.files() is empty. runbook.md 'Backfill' and 'Rerun' sections do not mention --replay as the offline choice. The scheduled DAGs (catchup=False) fetch the current day normally.",
+  "impact": "This is correct for first load. It is a gap only because the offline choice is not surfaced next to the backfill command, so operators can trigger live calls on re-runs after a partial wipe.",
+  "smallest_fix": "One line in runbook.md: after the first backfill, use --replay for all rebuilds; plain/--reprocess runs may fetch any day with no raw file.",
+  "lens": "replay-from-raw",
+  "votes": [
+   {
+    "refuted": false,
+    "reason": "The code claim holds. `_land` in jobs.py calls fetch() whenever store.files() is empty, and a plain backfill or --reprocess run has no offline guard. The runbook claim is only partly right. The \"Replay (rebuild from landed raw files only)\" section does document --replay as the offline choice, and the Rerun section says \"Land finds the existing raw file and calls no API\". What is missing is a warning in the Rerun section that days with no raw file will fetch. This is a doc nit with no data loss or crash, since a fetch of a missing day is correct behavior. The finding is real but low, and its wording \"does not mention --replay\" overstates the gap.",
+    "severity_if_real": "low",
+    "simpler_fix": "Add one sentence to the Rerun section of runbook.md: \"A day with no raw file is fetched from the API; use --replay to forbid that.\""
+   },
+   {
+    "refuted": true,
+    "reason": "The finding's premise is wrong. docs/runbook.md already has a \"Replay (rebuild from landed raw files only)\" section directly after \"Rerun\". It gives the exact command (`backfill.py ... --replay --reprocess completed`) and says `land` is skipped and load reads `raw.landed_file`. The Rerun section says \"Land finds the existing raw file and calls no API\". The \"Refetch\" section says `--refetch` calls the API and is refused with `--replay`. `scripts/backfill.py` also rejects `--refetch` together with `--replay` (line 130). The runbook is titled \"backfill, rerun, replay, resume\", so the offline path is easy to find. Fetching a day that has no raw file is the intended first-load behaviour, and the finding itself says so. Nothing is lost and nothing crashes: raw is append-only, and a fetch for a missing day only adds a file. For a local project with 10 cities and Q1 2024, a partial raw wipe is a deliberate act. The operator then wants the missing days fetched, or wants `--replay`, which is documented. Adding the proposed line would repeat existing text. I only read the runbook and backfill.py. I did not re-read `_land` in jobs.py. I took its fetch-when-empty behaviour from the finding.",
+    "severity_if_real": "low",
+    "simpler_fix": "None needed. If a hint is wanted, append \"after the first backfill, prefer --replay for rebuilds\" to the existing Rerun section's one-line text. That is optional."
+   }
+  ]
+ },
+ {
+  "refuted": {
+   "id": "no-pacing-backfill",
+   "lens": "api-practices",
+   "title": "No client-side pacing; backfill concurrency rests only on max_active_runs",
+   "why": [
+    "The code facts are accurate. sources.py has no limiter, max_active_runs=4 is set in both DAGs, and I found no pool. The scenario is hypothetical, though. Weather is one multi-location call per day, so 91 days is 91 calls, and the design sizes the current set at about 10 cities. That is roughly 910 cost units against the 5,000/hour limit, well under it. The 50-city case needs a 5x increase that is not planned. A 429 is retried with exponential backoff and Retry-After handling (stop_after_attempt, reraise), so the worst case is throttling or a failed task that can be re-run. It is not data loss or a crash. The cost-scaling number was not independently re-verified. The one valid part is that design.md:219 still calls the daily limit \"unverified\". That is a doc nit, not a pacing defect, and the finding itself recommends no code change.",
+    "Checked sources.py and design.md. Weather is one multi-location call per day, so a 91-day backfill is 91 calls. At the observed cost of about 1 unit per location that is roughly 910 units for 10 cities. That is well under 5,000/hour and 10,000/day, and under the 600/min limit even at 4 concurrent runs. The finding's 50-city case is hypothetical; the project has 10 cities. The finding itself concedes that 429 is retried and that nothing is lost. sources.py already retries 429 and 5xx with exponential jitter backoff and honours Retry-After (lines 15-41). Pacing or an Airflow pool would be over-engineering for the 100x-simple motto. The only valid residue is a doc nit: design.md:219 still calls the 10,000/day limit \"unverified\" although the terms page confirms it. That is a one-line text edit, not a code or hardening item."
+   ]
+  }
+ },
+ {
+  "refuted": {
+   "id": "no-client-reuse-no-count-check",
+   "lens": "api-practices",
+   "title": "New httpx.Client per call; no truncation check on USGS (both acceptable)",
+   "why": [
+    "I re-checked the code in sources.py, but I did not make any live calls or re-read the docs. The cited code is accurate. get() opens `with httpx.Client() as owned` when client is None, and fetch_quakes sends no limit param. parse.py requires a `features` list and handles an empty list, so an empty FeatureCollection parses to zero rows. Everything else in the finding rests on the audit's own live checks and on USGS documenting an HTTP 400 for results over 20000 events, which I did not re-verify. Neither point is a defect. Each Airflow task is its own process, so client reuse would save nothing, and the finding itself recommends doing nothing. The \"no truncation check\" claim also holds up, because an over-cap request returns a 400, which is not retryable under `retryable`, so it fails loudly. Nothing here loses data or crashes. The finding is a low-severity, no-action note, not a real defect.",
+    "The finding says \"do nothing\" and rates itself low. sources.py opens an owned httpx.Client only when no client is passed. It retries 429 and 5xx through tenacity. Airflow tasks run as separate processes, so client reuse would not help. About 182 handshakes over 91 days is trivial. USGS returns HTTP 400 when a query exceeds the cap. At about 66 events per day, truncation is not a risk. Empty days are already covered: tests/integration/test_jobs.py:309 (test_an_empty_quake_day_publishes_and_only_raises_a_volume_alert) and test_dq.py:223 cover them, and parse.py handles an empty FeatureCollection. I did not make a live call. I did not verify the 400 behavior or the 66-event count, and took them from the finding's evidence. No data loss or crash path exists. The finding is a non-issue, and no change is needed."
+   ]
+  }
+ },
+ {
+  "refuted": {
+   "id": "no-canonical-envelope-gap",
+   "lens": "nondeterminism-live",
+   "title": "No envelope-stripping or canonicalisation layer exists between fetch and RawStore.land",
+   "why": [
+    "The code facts reproduce: sources.get returns response.content, _land passes fetch() straight to store.land, and the digest is sha256 of the raw bytes. But this is the design, not a gap. Raw is documented as the verbatim, append-only, content-addressed record (design.md R18: \"every version is kept\"). R18 only promises that \"a refetch that returns identical bytes lands nothing new\". It never promises dedup across envelopes that differ. The scenario for harm is also weak. _land fetches only when no file exists, so only an explicit refetch can add a second file. R18 refetch exists to recover weather days that had ERA5 nulls, and in that case the data changes and a new file is intended. A refetch with a differing generationtime_ms but identical data lands one extra, harmless, correctly ordered file. The R18 adopt-rebuild ordering limit is documented and needs lost raw.landed_file plus 2 or more files in one day. The extra file is not what causes it, and canonicalising would not remove it for the real nulls-filled case. The proposed fix is the real risk. It makes the raw store non-raw by dropping fields and re-serialising JSON. That loses source fidelity and adds a parsing layer in front of the store. It changes every existing file's sha and name, so it breaks the content-name check in adopt and the recorded input digests. It also goes against the 100x simple motto. I did not make live calls. That Open-Meteo returns generationtime_ms is from the cited finding and is unverified here. The refutation does not depend on it. Nothing is lost and nothing crashes.",
+    "The finding is accurate but low value for this project, and its own text concedes the cost is small. I read src/replay/jobs.py, raw.py and design.md R18, and I made no live API call.\n\nWhat is true: `sources.get` returns `response.content` unchanged. `RawStore.land` hashes the payload as received (raw.py:27). `_land` has no canonicalisation step (jobs.py:143-146). Open-Meteo responses carry `generationtime_ms`. I took that from memory and did not check it against the docs, so it is unverified.\n\nWhy it should not be fixed:\n- Normal runs never hit it. `_land` only fetches when `store.files(source, ds)` is empty (jobs.py:144), so one landed file per day is the default.\n- Spurious extra files appear only on an explicit `--refetch`. That flag exists to land a new version, so one more file next to the old one is expected and harmless. R18 says \"Raw stays append-only ... every version is kept\".\n- R18 already makes the load deterministic. It reads `landed_at desc` with a sha256 tie-break, so the extra file is the one that gets read. A refetch that returns different bytes also does not break replay.\n- The mis-ordering risk is already documented as a limit in R18, with the lift named: a landing sequence kept on disk. It only happens if `raw.landed_file` is lost and rebuilt by `adopt`. Canonicalisation does not fix that.\n- The fix cuts against the design. Parsing and re-serialising before `land` means the raw store no longer holds the bytes the source sent. That is a fidelity loss, and it needs a list of \"volatile fields\" for each source to maintain.\n- The scale is 10 cities and Q1 2024, about 91 days. A few duplicate files on refetch cost almost nothing, which fits the 100x-simple rule.\n\nThis is not data loss or a crash. At most, a refetch with unchanged data lands one extra file and gives a different input digest."
+   ]
+  }
+ },
+ {
+  "refuted": {
+   "id": "usgs-no-change-observed",
+   "lens": "nondeterminism-live",
+   "title": "No USGS revisions or deletions observed for 2024-01-15 (only a single sample, deletes remain unhandled)",
+   "why": [
+    "This is not a defect. It reports that a refetch matched and then restates a gap the repo already documents. docs/design.md line 34 says \"USGS deletions are not applied (the query has no delete signal)\", and line 233 lists \"USGS delete handling\" under not built. QUAKE_MERGE in src/replay/jobs.py (lines 80-93) only has \"when matched ... update\" and \"when not matched ... insert\" clauses, so a deleted event would stay in core.quake_event. That is already a known, accepted ruling and not new. I did not re-run the 66 vs 66 comparison. The finding's own severity is low and its own fix is \"None needed now\". It gives no scenario of data loss or a crash.",
+    "This is not a defect. The finding says no change was observed and proposes no fix (\"None needed now\"). The delete gap is already documented. design.md line 34 says \"USGS deletions are not applied (the query has no delete signal)\". The \"not built\" list names \"USGS delete handling\". Line 230 says revisions after the day are picked up only by an explicit refetch backfill. Revision handling is designed (newer-wins MERGE, lines 73 and 182-183) and covered by tests. The scope is 10 cities, Q1 2024 and M2.5+ quakes, so a diff-warning feature for a rare deletion would be over-engineering. There is no new data loss or crash."
+   ]
+  }
+ },
+ {
+  "refuted": {
+   "id": "origin-time-move-leaves-event-in-old-day",
+   "lens": "data-loss",
+   "title": "A revision that moves origin time across midnight produces a transient audit hold or a stale old-day mart",
+   "why": [
+    "The audit-hold claim does not reproduce. sources.py (lines 66-69) queries USGS with starttime=ds and endtime=ds+1, which filters on the event's current origin time. A refetch of day D therefore cannot return an event revised into D+1. Every row in a D file was in [D, D+1) when that file was fetched. Old files are append-only and keep the old in-window origin, so staging all files for D never produces an out-of-window row. The in_window check cannot fail from a midnight move. The stale-mart part is real in principle, but it is not a new defect. When D+1 loads, QUAKE_DAYS_LEFT puts D in the published list and rehashes it. The mart then follows by input hash, which is the design's staleness model and already covered by the earlier \"nothing refetches\" finding. The finding admits it was never observed. The proposed rows_rejected fix would add code for a state that cannot occur.",
+    "The audit-hold half of the claim is wrong. The fetch (sources.py lines 66-69) is `starttime=ds&endtime=ds+1`, which filters on origin time. A refetch of D after E moves to D+1 therefore does not contain E, and the older D files still staged via store.files hold E at its old origin, which is inside D. So in_window (stage.quake_event/in_window.sql) cannot fail from this scenario. A refetched file for D+1 contains E with an origin inside D+1, so that day passes too. The only real effect is staleness: E stays under D until D+1 is fetched, and then publish rehashes D via QUAKE_DAYS_LEFT. That staleness is already accepted in docs/design.md, where \"Watermarks and automatic restatement of late data\" is on the not-built list (\"quake revisions after the day are picked up only by an explicit refetch backfill\"). Revisions are also covered by the revised-quake row of the failure table (line 182). The proposed fix would drop out-of-window rows silently and hide real bad data. Zero events were found within 1 s of midnight in Q1 2024. No data is lost: the merge is newer-wins and idempotent, so core converges."
+   ]
+  }
+ },
+ {
+  "refuted": {
+   "id": "no-strict-offline",
+   "lens": "replay-from-raw",
+   "title": "No fail-closed offline mode; a missing raw file leads to a silent API fetch on rerun and backfill",
+   "why": [
+    "The cited code is accurate. `_land` fetches only when `refetch` is set or `store.files(source, ds)` is empty. But the finding's own concession undercuts it: `--replay` (backfill.py:122, and the DAG `replay` param at dags/weather_hourly.py:28 and quake_events.py:28) raises AirflowSkipException on land. Replay therefore never reaches `fetch()`, and load reads raw files only. That is already the fail-closed offline mode, and it is what the design uses for replay (design.md:9, \"Replay runs `load` alone: no API call\"). The remaining case is a non-replay run on a day with no registered raw file. design.md:36-40 specifies that case: \"Otherwise fetch\". It is the first-land path, not a silent fallback. A normal backfill of a new day has to fetch, so fetching there is not a defect. Raw files already landed are never refetched. `adopt` also registers on-disk files before the check, so an unregistered file does not trigger a fetch. Hash drift from revised ERA5 or USGS data is the documented quake refetch and reproducibility story (R6, content-addressed files that are never overwritten). The proposed `--no-fetch` flag duplicates `--replay`. The only real gap is an operator forgetting `--replay`. That is a runbook wording issue, not data loss or a crash.",
+    "The fail-closed mode already exists as --replay (CLI) or the replay DAG param. Both skip land, so no fetch() can run (dags/weather_hourly.py:28-29, dags/quake_events.py:28-29). The finding concedes that replay is safe from fetching. The default mode fetching a day with no raw file is the intended first-landing and backfill path, and nothing else could land new days. A lost raw file is the corner case where default mode would refetch. Before fetching, _land calls store.adopt, which re-registers files already on disk, so a missing DB row alone does not trigger a fetch. Refetching a lost day is also the only recovery path, and --refetch already lands new bytes beside the old ones. The runbook documents --replay for rebuilds. A new --no-fetch flag would only duplicate --replay on a local project with 10 cities and one quarter. The remaining issue is operator discipline, which the runbook covers. One caveat is that replay over a day with no raw file may load nothing silently. That is a different finding from the one raised here, and I did not check it."
+   ]
+  }
+ },
+ {
+  "refuted": {
+   "id": "zero-api-calls-unproven",
+   "lens": "replay-from-raw",
+   "title": "Zero-API-calls claim is inferred, not measured",
+   "why": [
+    "The finding is mostly true, but it is already disclosed, and the code gives a structural proof the finding ignores. README.md:23-25 states the claim is \"inferred, not measured on the network\" and says no packet capture was taken, so nothing is hidden. 04-replay.md does rely on skipped land tasks and 186 landed_file rows before and after. The impact claim, that the evidence cannot show load, stage or Spark made no outbound request, is weak. A grep of src, dags and scripts shows the only HTTP client use for the sources is in src/replay/sources.py. fetch_weather and fetch_quakes are called only inside the lambdas in jobs.py:151 and :155. Those lambdas run only through _land (jobs.py:140-146), and only when refetch is true or the store has no files. Stage, load and Spark never import sources or httpx. The only other httpx user is obskit, the alert webhook client, which is not source data. Replay runs with land skipped, so the source fetchers are not reached. The unit test offline() also patches both fetchers to raise, which covers the job path. What remains is a minor evidence gap: no network-level capture, and no DAG or script-path test with the fetchers patched. That gap is documented and low risk. It is not data loss or a crash.",
+    "The claim is weaker than the finding says, and the README already discloses it (README.md:23-25 says \"inferred, not measured on the network\"). The project also has a structural proof. A grep of src, dags and scripts shows the only HTTP client for the two data sources is httpx in src/replay/sources.py. The only callers are the two lambdas in jobs.py:151 and 155, which run inside _land. Load, stage and Spark (spark_marts.py only imports urllib.parse for path parsing) never import or call the sources. obskit's httpx client posts to an internal alert URL, not Open-Meteo or USGS. So if land is skipped, no source call can happen, and the skip is not just a state label. The tests/integration/test_jobs.py offline() fixture patches sources.fetch_weather and fetch_quakes to raise, which covers every code path that could reach the network. The finding's point that the test covers only jobs, not the DAG or script, doesn't matter, because the DAG tasks call those same job functions. A docker network cut or packet capture would add a little rigor, but it is over-engineering for a local 10-city project and the README already caveats the claim. I did not run a live network-cut test."
+   ]
+  }
+ }
+]

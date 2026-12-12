@@ -102,3 +102,22 @@ Open items: (user) create the GitHub repo so the lead can push and one CI run ex
   automated test of Airflow's own `--reprocess failed` selection (result 4 stays PARTLY).
 - Noted: the 160 workflow agents on the README exceeded PLAN's "one verify round per milestone"; it was the user-enabled
   ultracode mode. Logged, not repeated without it.
+
+## M5 API hardening: lead rulings (2026-12-12)
+
+Trigger: user review ("good API practice, do not avoid data, keep raw, backfill from stored data, the API returns
+different data each run, break the code"). Audit workflow wf_0cccafa8-b4f: 30 findings, 23 survived 2 skeptics,
+plan in docs/evidence/M5/00-audit-plan.md.
+
+- R19 (reverses design "cast failures counted as rejected"): any quake feature that fails parsing fails the day
+  through the existing failure path (run_failed alert, failed run_log row, core held). The rejected id is logged.
+  Reason: the user's rule "we should not avoid data"; live cost is nil (0 rejects in 185 published quake runs).
+- R20 (reverses "USGS deletions not applied", if the live check confirms the API shape): fetch with
+  includedeleted=true; a deleted event arrives as a newer revision with status "deleted", newer-wins MERGE applies
+  it, marts and checks count only non-deleted events. If the live check shows deleted events do not carry a
+  newer `updated`, fall back to docs only and say so.
+- R21: raw keeps the exact API bytes. No canonicalisation. Determinism is proven on core rows and partition
+  hashes (the APIs differ per call only in generationtime_ms / metadata.generated, shown live).
+- R22: a replay run lands from disk only (adopt) and fails if a raw file is missing; it never fetches.
+- Accepted as planned: T1 body check before land, T4 adopt integrity error, T5 inclusive-endtime filter,
+  T6 envelope determinism tests. Dropped with reasons in the plan table.
