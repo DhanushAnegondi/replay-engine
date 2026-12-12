@@ -12,7 +12,7 @@ import psycopg
 import pytest
 
 from replay import sources
-from replay.jobs import AuditFailed, MartJob, QuakeJob, WeatherJob, land_quakes, land_weather
+from replay.jobs import AuditFailed, MartJob, NoRawFile, QuakeJob, WeatherJob, land_quakes, land_weather
 from replay.raw import RawIntegrityError, RawStore
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
@@ -192,9 +192,9 @@ def test_replay_with_a_missing_raw_file_fails_without_fetching(db, store, monkey
     offline(monkeypatch)
 
     assert len(land_weather(store, DS, replay=True)) == 1
-    with pytest.raises(RuntimeError, match="replay never fetches"):
+    with pytest.raises(NoRawFile):
         land_quakes(store, DS, replay=True)
-    with pytest.raises(RuntimeError, match="replay never fetches"):
+    with pytest.raises(NoRawFile):
         land_quakes(store, DS, refetch=True, replay=True)
     assert store.files("usgs", DS) == []
 

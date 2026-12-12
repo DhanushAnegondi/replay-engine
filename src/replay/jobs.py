@@ -110,6 +110,10 @@ class AuditFailed(RuntimeError):
     pass
 
 
+class NoRawFile(RuntimeError):
+    pass
+
+
 @dataclass(frozen=True)
 class Staged:
     rows_read: int
@@ -149,7 +153,7 @@ def _land(
     store.adopt(source, ds)
     if refetch or not store.files(source, ds):
         if replay:
-            raise RuntimeError(f"{source} {ds}: no raw file, replay never fetches")
+            raise NoRawFile(f"{source} {ds}: no raw file, replay never fetches")
         payload = fetch()
         check(payload)
         store.land(source, ds, payload)

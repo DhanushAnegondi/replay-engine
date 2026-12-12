@@ -6,8 +6,8 @@ from airflow.sdk.exceptions import AirflowFailException
 from obskit.airflow_callbacks import task_failure_alert
 from replay.config import Settings
 from replay.db import connect
-from replay.jobs import AuditFailed, QuakeJob, land_quakes
-from replay.raw import RawStore
+from replay.jobs import AuditFailed, NoRawFile, QuakeJob, land_quakes
+from replay.raw import RawIntegrityError, RawStore
 
 
 @dag(
@@ -27,12 +27,15 @@ def quake_events():
     def land(params=None, data_interval_start=None):
         settings = Settings.from_env()
         with connect(settings.warehouse_dsn) as conn:
-            land_quakes(
-                RawStore(settings.raw_path, conn),
-                data_interval_start.date(),
-                params["refetch"],
-                replay=params["replay"],
-            )
+            try:
+                land_quakes(
+                    RawStore(settings.raw_path, conn),
+                    data_interval_start.date(),
+                    params["refetch"],
+                    replay=params["replay"],
+                )
+            except (NoRawFile, RawIntegrityError) as err:
+                raise AirflowFailException(str(err)) from err
 
     @task
     def load(data_interval_start=None, run_id=None, ti=None):

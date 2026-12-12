@@ -5,8 +5,11 @@ from types import SimpleNamespace
 import pytest
 from airflow.dag_processing.dagbag import DagBag
 from airflow.sdk import CronDataIntervalTimetable
+from airflow.sdk.exceptions import AirflowFailException
 
 from obskit.airflow_callbacks import task_failure_alert
+from replay.jobs import NoRawFile
+from replay.raw import RawIntegrityError
 
 EXPECTED = {
     "weather_hourly": (["land", "load"], 4),
@@ -78,3 +81,48 @@ def test_land_passes_the_replay_param_to_the_lander(dagbag, monkeypatch, dag_id,
     )
 
     assert seen["replay"] is replay
+
+
+@pytest.mark.parametrize(
+    ("dag_id", "lander"), [("weather_hourly", "land_weather"), ("quake_events", "land_quakes")]
+)
+@pytest.mark.parametrize(
+    ("error", "fails_fast"),
+    [
+        (NoRawFile("usgs 2024-01-15: no raw file"), True),
+        (RawIntegrityError("x.json.gz: unreadable"), True),
+        (ValueError("usgs: 1 features failed parsing"), False),
+        (RuntimeError("other"), False),
+    ],
+    ids=["no_raw_file", "raw_integrity", "value_error", "runtime_error"],
+)
+def test_land_fails_without_retry_only_for_a_missing_or_corrupt_raw_file(
+    dagbag, monkeypatch, dag_id, lander, error, fails_fast
+):
+    callable_ = dagbag.get_dag(dag_id).get_task("land").python_callable
+    names = callable_.__globals__
+
+    def raise_error(*args, **kwargs):
+        raise error
+
+    monkeypatch.setitem(names, lander, raise_error)
+    monkeypatch.setitem(names, "RawStore", lambda *args: None)
+    monkeypatch.setitem(names, "connect", lambda dsn: nullcontext())
+    monkeypatch.setitem(
+        names, "Settings", SimpleNamespace(from_env=lambda: SimpleNamespace(warehouse_dsn="", raw_path=""))
+    )
+
+    def call():
+        callable_(
+            params={"replay": True, "refetch": False},
+            data_interval_start=datetime(2024, 1, 15, tzinfo=timezone.utc),
+        )
+
+    if fails_fast:
+        with pytest.raises(AirflowFailException):
+            call()
+    else:
+        with pytest.raises(type(error)) as raised:
+            call()
+        assert raised.value is error
+        assert not isinstance(raised.value, AirflowFailException)
