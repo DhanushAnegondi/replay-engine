@@ -1,0 +1,106 @@
+..FF.                                                                    [100%]
+=================================== FAILURES ===================================
+_________ test_quake_daily_leaves_deleted_events_out_of_every_measure __________
+
+conn = <psycopg.Connection [IDLE] (host=postgres user=postgres database=replay_t8_spark) at 0x7d1d6a3b9ac0>
+
+    def test_quake_daily_leaves_deleted_events_out_of_every_measure(conn):
+        _quake(conn, "a", DAY, 4.5, "reviewed")
+        _quake(conn, "b", DAY, 5.123, "automatic")
+>       _quake(conn, "gone", DAY, 9.0, "deleted")
+
+tests/spark/test_spark_marts.py:87: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/spark/test_spark_marts.py:42: in _quake
+    c.execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <psycopg.Connection [IDLE] (host=postgres user=postgres database=replay_t8_spark) at 0x7d1d6a3b9ac0>
+query = "insert into core.quake_event (event_id, updated_ms, origin_ts_utc, magnitude, mag_type, latitude, longitude, depth_km, status, row_sha256) values (%s, 1, %s::date + interval '1 hour', %s, 'ml', 0, 0, 10, %s, '\\x00')"
+params = ('gone', datetime.date(1999, 1, 1), 9.0, 'deleted'), prepare = None
+binary = False
+
+    def execute(
+        self,
+        query: Query,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool = False,
+    ) -> Cursor[Row]:
+        """Execute a query and return a cursor to read its results."""
+        try:
+            cur = self.cursor()
+            if binary:
+                cur.format = BINARY
+    
+            if isinstance(query, Template):
+                if params is not None:
+                    raise TypeError(
+                        "'execute()' with string template query doesn't support parameters"
+                    )
+                return cur.execute(query, prepare=prepare)
+            else:
+                return cur.execute(query, params, prepare=prepare)
+        except e._NO_TRACEBACK as ex:
+>           raise ex.with_traceback(None)
+E           psycopg.errors.CheckViolation: new row for relation "quake_event" violates check constraint "quake_event_status_check"
+E           DETAIL:  Failing row contains (gone, 1, 1999-01-01 01:00:00, 1999-01-01, 9.000, ml, null, 0.0000000, 0.0000000, 10.000, deleted, \x00).
+
+/home/airflow/.local/lib/python3.12/site-packages/psycopg/connection.py:304: CheckViolation
+___________ test_quake_day_of_only_deleted_events_writes_no_mart_row ___________
+
+conn = <psycopg.Connection [IDLE] (host=postgres user=postgres database=replay_t8_spark) at 0x7d1d42f87860>
+
+    def test_quake_day_of_only_deleted_events_writes_no_mart_row(conn):
+>       _quake(conn, "gone", DAY, 9.0, "deleted")
+
+tests/spark/test_spark_marts.py:96: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/spark/test_spark_marts.py:42: in _quake
+    c.execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <psycopg.Connection [IDLE] (host=postgres user=postgres database=replay_t8_spark) at 0x7d1d42f87860>
+query = "insert into core.quake_event (event_id, updated_ms, origin_ts_utc, magnitude, mag_type, latitude, longitude, depth_km, status, row_sha256) values (%s, 1, %s::date + interval '1 hour', %s, 'ml', 0, 0, 10, %s, '\\x00')"
+params = ('gone', datetime.date(1999, 1, 1), 9.0, 'deleted'), prepare = None
+binary = False
+
+    def execute(
+        self,
+        query: Query,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool = False,
+    ) -> Cursor[Row]:
+        """Execute a query and return a cursor to read its results."""
+        try:
+            cur = self.cursor()
+            if binary:
+                cur.format = BINARY
+    
+            if isinstance(query, Template):
+                if params is not None:
+                    raise TypeError(
+                        "'execute()' with string template query doesn't support parameters"
+                    )
+                return cur.execute(query, prepare=prepare)
+            else:
+                return cur.execute(query, params, prepare=prepare)
+        except e._NO_TRACEBACK as ex:
+>           raise ex.with_traceback(None)
+E           psycopg.errors.CheckViolation: new row for relation "quake_event" violates check constraint "quake_event_status_check"
+E           DETAIL:  Failing row contains (gone, 1, 1999-01-01 01:00:00, 1999-01-01, 9.000, ml, null, 0.0000000, 0.0000000, 10.000, deleted, \x00).
+
+/home/airflow/.local/lib/python3.12/site-packages/psycopg/connection.py:304: CheckViolation
+=============================== warnings summary ===============================
+tests/spark/test_spark_marts.py::test_weather_daily_aggregates_per_city
+  /home/airflow/.local/lib/python3.12/site-packages/pyspark/testing/utils.py:127: FutureWarning: PySpark does not yet fully support pandas >= 3.0.0. Some features may not work correctly. It is recommended to use pandas < 3.0.0 for now.
+    require_minimum_pandas_version()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/spark/test_spark_marts.py::test_quake_daily_leaves_deleted_events_out_of_every_measure
+FAILED tests/spark/test_spark_marts.py::test_quake_day_of_only_deleted_events_writes_no_mart_row
+2 failed, 3 passed, 1 warning in 14.08s

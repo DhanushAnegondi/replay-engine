@@ -53,6 +53,12 @@ def test_quakes_ask_for_the_utc_day_window_and_send_a_generic_user_agent():
     assert "@" not in request.headers["user-agent"]
 
 
+def test_quakes_ask_for_deleted_events_too():
+    client, seen = client_for(ok(b"{}"))
+    fetch_quakes(DS, client=client, sleep=lambda s: None)
+    assert seen[0].url.params["includedeleted"] == "true"
+
+
 def test_429_waits_at_least_retry_after_then_succeeds():
     client, seen = client_for(httpx.Response(429, headers={"Retry-After": "7"}), ok())
     sleeps = []

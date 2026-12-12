@@ -75,7 +75,8 @@ def _weather_daily(spark: SparkSession, ds: date) -> DataFrame:
 def _quake_daily(spark: SparkSession, ds: date) -> DataFrame:
     events = _read(
         spark,
-        f"select ds, status, magnitude from core.quake_event where ds = date '{ds.isoformat()}'",
+        f"select ds, status, magnitude from core.quake_event where ds = date '{ds.isoformat()}'"
+        " and status <> 'deleted'",
     )
     return events.groupBy("ds").agg(
         F.count(F.lit(1)).cast("int").alias("events"),

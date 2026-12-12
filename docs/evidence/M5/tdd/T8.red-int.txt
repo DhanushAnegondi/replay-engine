@@ -1,0 +1,250 @@
+F.FFFFF.                                                                 [100%]
+=================================== FAILURES ===================================
+_ test_a_later_deleted_revision_flips_the_core_row_and_the_day_stays_published _
+
+db = <psycopg.Connection [IDLE] (host=localhost port=5433 user=postgres database=warehouse_test_583611) at 0x788f10307470>
+store = <replay.raw.RawStore object at 0x788f1030eab0>
+
+    def test_a_later_deleted_revision_flips_the_core_row_and_the_day_stays_published(db, store):
+        store.land("usgs", DS, QUAKES)
+        job = QuakeJob(store.root)
+        job.run(db, DS, "r1", 1)
+        first = fixture_features()[0]
+        gone = copy.deepcopy(first)
+        gone["properties"].update(
+            updated=first["properties"]["updated"] + 1000, status="deleted", magType=None, place=None
+        )
+        store.land("usgs", DS, collection(gone))
+>       job.run(db, DS, "r2", 1)
+
+tests/integration/test_jobs.py:438: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+src/replay/jobs.py:361: in run
+    result = super().run(conn, ds, run_id, try_number)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/replay/jobs.py:229: in run
+    self._reject(conn, ds, run_id, try_number, staged, violations)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <replay.jobs.QuakeJob object at 0x788f1030ecf0>
+conn = <psycopg.Connection [IDLE] (host=localhost port=5433 user=postgres database=warehouse_test_583611) at 0x788f10307470>
+ds = datetime.date(2024, 1, 15), run_id = 'r2', try_number = 1
+staged = Staged(rows_read=67, rows_written=66, rows_rejected=0, input_sha256='7504d3e4fe854001a341904ed33b01d42f7d05273dba92323...19dcbff6101f376ac04052413cb136c806c4d7e93f0102be', 'ac430e2a339bccb0f1fa1fb4f26c16c03c39bc185a1325f261e07768019c695b'))
+violations = [('stage.quake_event', Violation(check='valid_row', rows=1, sample=[('us7000lxxq', Decimal('2.500'), 'deleted')]))]
+
+    def _reject(self, conn, ds, run_id, try_number, staged: Staged, violations: list[tuple[str, Violation]]):
+        self._alert(
+            conn,
+            ds,
+            run_id,
+            *(CheckResult(f"{table}:{v.check}", False, v.rows, 0, repr(v.sample)) for table, v in violations),
+        )
+        everything_rejected = Staged(staged.rows_read, 0, staged.rows_read, staged.input_sha256)
+        self._log_run(conn, ds, run_id, try_number, "audit_failed", everything_rejected)
+        failed = ", ".join(f"{table}:{v.check}={v.rows}" for table, v in violations)
+>       raise AuditFailed(f"{self.dag_id} {ds}: {failed}")
+E       replay.jobs.AuditFailed: quake_events 2024-01-15: stage.quake_event:valid_row=1
+
+src/replay/jobs.py:261: AuditFailed
+------------------------------ Captured log call -------------------------------
+ERROR    obskit:core.py:47 alert {'source': 'quake_events', 'ds': datetime.date(2024, 1, 15), 'run_id': 'r2', 'check': 'stage.quake_event:valid_row', 'violations': 1, 'detail': "[('us7000lxxq', Decimal('2.500'), 'deleted')]"}
+______ test_quake_valid_row_accepts_a_deleted_event_without_mag_type_only ______
+
+conn = <psycopg.Connection [INTRANS] (host=localhost port=5433 user=postgres database=warehouse_test_583611) at 0x788f10319fa0>
+
+    def test_quake_valid_row_accepts_a_deleted_event_without_mag_type_only(conn):
+        insert_quake(conn, "gone", mag_type=None, status="deleted")
+>       assert run_checks(conn, "stage.quake_event", DS) == []
+E       AssertionError: assert [Violation(ch... 'deleted')])] == []
+E         
+E         Left contains one more item: Violation(check='valid_row', rows=1, sample=[('gone', Decimal('4.500'), 'deleted')])
+E         Use -v to get more diff
+
+tests/integration/test_dq.py:250: AssertionError
+____ test_quake_daily_reconcile_leaves_deleted_events_out_of_every_measure _____
+
+conn = <psycopg.Connection [INERROR] (host=localhost port=5433 user=postgres database=warehouse_test_583611) at 0x788f103058e0>
+
+    def test_quake_daily_reconcile_leaves_deleted_events_out_of_every_measure(conn):
+        load_core_quakes(conn, 4)
+>       delete_core_quake(conn, f"{DS}:3")
+
+tests/integration/test_dq.py:374: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/integration/test_dq.py:366: in delete_core_quake
+    conn.execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <psycopg.Connection [INERROR] (host=localhost port=5433 user=postgres database=warehouse_test_583611) at 0x788f103058e0>
+query = "update core.quake_event set status = 'deleted', mag_type = null, magnitude = %s where event_id = %s"
+params = (9, '2024-01-01:3'), prepare = None, binary = False
+
+    def execute(
+        self,
+        query: Query,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool = False,
+    ) -> Cursor[Row]:
+        """Execute a query and return a cursor to read its results."""
+        try:
+            cur = self.cursor()
+            if binary:
+                cur.format = BINARY
+    
+            if isinstance(query, Template):
+                if params is not None:
+                    raise TypeError(
+                        "'execute()' with string template query doesn't support parameters"
+                    )
+                return cur.execute(query, prepare=prepare)
+            else:
+                return cur.execute(query, params, prepare=prepare)
+        except e._NO_TRACEBACK as ex:
+>           raise ex.with_traceback(None)
+E           psycopg.errors.NotNullViolation: null value in column "mag_type" of relation "quake_event" violates not-null constraint
+E           DETAIL:  Failing row contains (2024-01-01:3, 1, 2024-01-01 12:00:00, 2024-01-01, 9.000, null, null, 10.0000000, 20.0000000, 5.000, deleted, \x00).
+
+.venv/lib/python3.12/site-packages/psycopg/connection.py:316: NotNullViolation
+_ test_quake_daily_reconcile_expects_no_mart_row_for_a_day_of_only_deleted_events _
+
+conn = <psycopg.Connection [INERROR] (host=localhost port=5433 user=postgres database=warehouse_test_583611) at 0x788f10319760>
+
+    def test_quake_daily_reconcile_expects_no_mart_row_for_a_day_of_only_deleted_events(conn):
+        load_core_quakes(conn, 1)
+>       delete_core_quake(conn, f"{DS}:0")
+
+tests/integration/test_dq.py:383: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/integration/test_dq.py:366: in delete_core_quake
+    conn.execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <psycopg.Connection [INERROR] (host=localhost port=5433 user=postgres database=warehouse_test_583611) at 0x788f10319760>
+query = "update core.quake_event set status = 'deleted', mag_type = null, magnitude = %s where event_id = %s"
+params = (9, '2024-01-01:0'), prepare = None, binary = False
+
+    def execute(
+        self,
+        query: Query,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool = False,
+    ) -> Cursor[Row]:
+        """Execute a query and return a cursor to read its results."""
+        try:
+            cur = self.cursor()
+            if binary:
+                cur.format = BINARY
+    
+            if isinstance(query, Template):
+                if params is not None:
+                    raise TypeError(
+                        "'execute()' with string template query doesn't support parameters"
+                    )
+                return cur.execute(query, prepare=prepare)
+            else:
+                return cur.execute(query, params, prepare=prepare)
+        except e._NO_TRACEBACK as ex:
+>           raise ex.with_traceback(None)
+E           psycopg.errors.NotNullViolation: null value in column "mag_type" of relation "quake_event" violates not-null constraint
+E           DETAIL:  Failing row contains (2024-01-01:0, 1, 2024-01-01 12:00:00, 2024-01-01, 9.000, null, null, 10.0000000, 20.0000000, 5.000, deleted, \x00).
+
+.venv/lib/python3.12/site-packages/psycopg/connection.py:316: NotNullViolation
+_________ test_core_quake_event_takes_a_deleted_event_without_mag_type _________
+
+conn = <psycopg.Connection [INERROR] (host=localhost port=5433 user=postgres database=warehouse_test_583611) at 0x788f1031a2d0>
+
+    def test_core_quake_event_takes_a_deleted_event_without_mag_type(conn):
+>       conn.execute(QUAKE_INSERT, (None, "deleted"))
+
+tests/integration/test_schema.py:24: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <psycopg.Connection [INERROR] (host=localhost port=5433 user=postgres database=warehouse_test_583611) at 0x788f1031a2d0>
+query = "insert into core.quake_event (event_id, updated_ms, origin_ts_utc, magnitude, mag_type, latitude, longitude, depth_km, status, row_sha256) values ('e', 1, '2024-01-01', 4.5, %s, 0, 0, 5, %s, '\\x00')"
+params = (None, 'deleted'), prepare = None, binary = False
+
+    def execute(
+        self,
+        query: Query,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool = False,
+    ) -> Cursor[Row]:
+        """Execute a query and return a cursor to read its results."""
+        try:
+            cur = self.cursor()
+            if binary:
+                cur.format = BINARY
+    
+            if isinstance(query, Template):
+                if params is not None:
+                    raise TypeError(
+                        "'execute()' with string template query doesn't support parameters"
+                    )
+                return cur.execute(query, prepare=prepare)
+            else:
+                return cur.execute(query, params, prepare=prepare)
+        except e._NO_TRACEBACK as ex:
+>           raise ex.with_traceback(None)
+E           psycopg.errors.NotNullViolation: null value in column "mag_type" of relation "quake_event" violates not-null constraint
+E           DETAIL:  Failing row contains (e, 1, 2024-01-01 00:00:00, 2024-01-01, 4.500, null, null, 0.0000000, 0.0000000, 5.000, deleted, \x00).
+
+.venv/lib/python3.12/site-packages/psycopg/connection.py:316: NotNullViolation
+_ test_core_quake_event_refuses_a_live_event_without_mag_type_and_an_unknown_status[None-reviewed] _
+
+conn = <psycopg.Connection [INERROR] (host=localhost port=5433 user=postgres database=warehouse_test_583611) at 0x788f1031b0e0>
+mag_type = None, status = 'reviewed'
+
+    @pytest.mark.parametrize(("mag_type", "status"), [(None, "reviewed"), ("ml", "rumoured")])
+    def test_core_quake_event_refuses_a_live_event_without_mag_type_and_an_unknown_status(conn, mag_type, status):
+        with pytest.raises(psycopg.errors.CheckViolation):
+>           conn.execute(QUAKE_INSERT, (mag_type, status))
+
+tests/integration/test_schema.py:31: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <psycopg.Connection [INERROR] (host=localhost port=5433 user=postgres database=warehouse_test_583611) at 0x788f1031b0e0>
+query = "insert into core.quake_event (event_id, updated_ms, origin_ts_utc, magnitude, mag_type, latitude, longitude, depth_km, status, row_sha256) values ('e', 1, '2024-01-01', 4.5, %s, 0, 0, 5, %s, '\\x00')"
+params = (None, 'reviewed'), prepare = None, binary = False
+
+    def execute(
+        self,
+        query: Query,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool = False,
+    ) -> Cursor[Row]:
+        """Execute a query and return a cursor to read its results."""
+        try:
+            cur = self.cursor()
+            if binary:
+                cur.format = BINARY
+    
+            if isinstance(query, Template):
+                if params is not None:
+                    raise TypeError(
+                        "'execute()' with string template query doesn't support parameters"
+                    )
+                return cur.execute(query, prepare=prepare)
+            else:
+                return cur.execute(query, params, prepare=prepare)
+        except e._NO_TRACEBACK as ex:
+>           raise ex.with_traceback(None)
+E           psycopg.errors.NotNullViolation: null value in column "mag_type" of relation "quake_event" violates not-null constraint
+E           DETAIL:  Failing row contains (e, 1, 2024-01-01 00:00:00, 2024-01-01, 4.500, null, null, 0.0000000, 0.0000000, 5.000, reviewed, \x00).
+
+.venv/lib/python3.12/site-packages/psycopg/connection.py:316: NotNullViolation
+=========================== short test summary info ============================
+FAILED tests/integration/test_jobs.py::test_a_later_deleted_revision_flips_the_core_row_and_the_day_stays_published
+FAILED tests/integration/test_dq.py::test_quake_valid_row_accepts_a_deleted_event_without_mag_type_only
+FAILED tests/integration/test_dq.py::test_quake_daily_reconcile_leaves_deleted_events_out_of_every_measure
+FAILED tests/integration/test_dq.py::test_quake_daily_reconcile_expects_no_mart_row_for_a_day_of_only_deleted_events
+FAILED tests/integration/test_schema.py::test_core_quake_event_takes_a_deleted_event_without_mag_type
+FAILED tests/integration/test_schema.py::test_core_quake_event_refuses_a_live_event_without_mag_type_and_an_unknown_status[None-reviewed]
+6 failed, 2 passed, 64 deselected in 0.80s

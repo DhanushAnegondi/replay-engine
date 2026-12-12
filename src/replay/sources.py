@@ -67,5 +67,6 @@ def fetch_quakes(ds, *, client=None, sleep=time.sleep):
         "endtime": (ds + timedelta(days=1)).isoformat(),
         "minmagnitude": MIN_MAGNITUDE,
         "orderby": "time-asc",
+        "includedeleted": "true",
     }
     return get(QUAKE_URL, params, client, sleep)

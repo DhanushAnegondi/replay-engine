@@ -157,6 +157,16 @@ def test_quake_row_text_rounds_half_away_from_zero_to_column_scale():
     assert row.row_sha256 == sha(text)
 
 
+def test_quake_deleted_revision_parses_with_no_mag_type_or_place_and_wins_on_updated():
+    gone = feature(id_="gone", updated=2000, place=None, status="deleted")
+    gone["properties"]["magType"] = None
+    rows, rejected = parse_quakes(quake_payload(feature(id_="gone", updated=1000), gone))
+    assert rejected == 0
+    assert [(r.event_id, r.updated_ms, r.status, r.mag_type, r.place) for r in rows] == [
+        ("gone", 2000, "deleted", None, None)
+    ]
+
+
 def test_quake_duplicate_id_keeps_highest_updated():
     payload = quake_payload(
         feature(updated=2000, mag=5.5), feature(updated=3000, mag=6.5), feature(updated=1000, mag=4.5)

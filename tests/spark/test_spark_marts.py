@@ -81,6 +81,23 @@ def test_quake_daily_counts_and_max(conn):
     assert _stage(conn, "stage.quake_daily", "events, reviewed_events, max_magnitude") == {(3, 2, D("5.123"))}
 
 
+def test_quake_daily_leaves_deleted_events_out_of_every_measure(conn):
+    _quake(conn, "a", DAY, 4.5, "reviewed")
+    _quake(conn, "b", DAY, 5.123, "automatic")
+    _quake(conn, "gone", DAY, 9.0, "deleted")
+
+    written = build(DAY)
+
+    assert written == {"weather_daily": 0, "quake_daily": 1}
+    assert _stage(conn, "stage.quake_daily", "events, reviewed_events, max_magnitude") == {(2, 1, D("5.123"))}
+
+
+def test_quake_day_of_only_deleted_events_writes_no_mart_row(conn):
+    _quake(conn, "gone", DAY, 9.0, "deleted")
+
+    assert build(DAY) == {"weather_daily": 0, "quake_daily": 0}
+
+
 def test_quake_free_day_writes_no_rows(conn):
     _quake(conn, "d", OTHER_DAY, 8.0, "reviewed")
 

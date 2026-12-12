@@ -1,4 +1,4 @@
--- why: the daily mart must equal the day recomputed from locked core; a zero-event day has no mart row
+-- why: the daily mart must equal the day recomputed from locked core; deleted events are not counted; a zero-event day has no mart row
 with expected as (
     select
         ds,
@@ -6,7 +6,7 @@ with expected as (
         count(*) filter (where status = 'reviewed')::integer as reviewed_events,
         max(magnitude) as max_magnitude
     from core.quake_event
-    where ds = %(ds)s
+    where ds = %(ds)s and status <> 'deleted'
     group by ds
 ),
 actual as (

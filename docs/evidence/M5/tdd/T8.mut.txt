@@ -1,0 +1,11 @@
+== mutation 1: mart filter removed (spark)
+FAILED tests/spark/test_spark_marts.py::test_quake_daily_leaves_deleted_events_out_of_every_measure
+FAILED tests/spark/test_spark_marts.py::test_quake_day_of_only_deleted_events_writes_no_mart_row
+2 failed, 3 passed, 1 warning in 13.45s
+== mutation 2: reconcile.sql deleted filter removed
+FAILED tests/integration/test_dq.py::test_quake_daily_reconcile_leaves_deleted_events_out_of_every_measure
+FAILED tests/integration/test_dq.py::test_quake_daily_reconcile_expects_no_mart_row_for_a_day_of_only_deleted_events
+2 failed, 18 passed, 20 deselected in 1.23s
+== mutation 3: includedeleted param removed
+FAILED tests/unit/test_sources.py::test_quakes_ask_for_deleted_events_too - K...
+1 failed, 7 passed in 0.07s

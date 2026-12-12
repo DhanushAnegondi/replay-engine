@@ -425,6 +425,31 @@ def test_schema_drift_rejecting_every_feature_does_not_publish_an_empty_day(db, 
     assert db.execute("select count(*) from core.quake_event where ds = %s", (DS,)).fetchone() == (0,)
 
 
+def test_a_later_deleted_revision_flips_the_core_row_and_the_day_stays_published(db, store):
+    store.land("usgs", DS, QUAKES)
+    job = QuakeJob(store.root)
+    job.run(db, DS, "r1", 1)
+    first = fixture_features()[0]
+    gone = copy.deepcopy(first)
+    gone["properties"].update(
+        updated=first["properties"]["updated"] + 1000, status="deleted", magType=None, place=None
+    )
+    store.land("usgs", DS, collection(gone))
+    job.run(db, DS, "r2", 1)
+
+    row = db.execute(
+        "select status, updated_ms, mag_type from core.quake_event where event_id = %s", (first["id"],)
+    ).fetchone()
+    assert row == ("deleted", first["properties"]["updated"] + 1000, None)
+    counts = db.execute(
+        "select count(*), count(*) filter (where status <> 'deleted') from core.quake_event where ds = %s",
+        (DS,),
+    ).fetchone()
+    assert counts == (66, 65)
+    assert run_log(db, "quake_events")[-1] == ("r2", "published", 67, 66, 0, 1)
+    assert hash_mismatches(db) == 0
+
+
 def test_an_empty_quake_day_publishes_and_only_raises_a_volume_alert(db, store):
     empty_ds = date(2024, 1, 20)
     store.land("usgs", empty_ds, collection())

@@ -1,0 +1,25 @@
+..F...........................                                           [100%]
+=================================== FAILURES ===================================
+____________________ test_quakes_ask_for_deleted_events_too ____________________
+
+    def test_quakes_ask_for_deleted_events_too():
+        client, seen = client_for(ok(b"{}"))
+        fetch_quakes(DS, client=client, sleep=lambda s: None)
+>       assert seen[0].url.params["includedeleted"] == "true"
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/unit/test_sources.py:59: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = QueryParams('format=geojson&starttime=2024-01-15&endtime=2024-01-16&minmagnitude=2.5&orderby=time-asc')
+key = 'includedeleted'
+
+    def __getitem__(self, key: typing.Any) -> str:
+>       return self._dict[key][0]
+               ^^^^^^^^^^^^^^^
+E       KeyError: 'includedeleted'
+
+.venv/lib/python3.12/site-packages/httpx/_urls.py:601: KeyError
+=========================== short test summary info ============================
+FAILED tests/unit/test_sources.py::test_quakes_ask_for_deleted_events_too - K...
+1 failed, 29 passed in 0.14s

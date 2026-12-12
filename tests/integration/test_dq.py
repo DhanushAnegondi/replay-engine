@@ -235,7 +235,7 @@ def test_quake_valid_row_counts_each_bad_row_once(conn):
     insert_quake(conn, "ok")
     insert_quake(conn, "mag_high", magnitude="10.1")
     insert_quake(conn, "mag_low", magnitude="-2.1")
-    insert_quake(conn, "bad_status", status="deleted")
+    insert_quake(conn, "bad_status", status="rumoured")
     insert_quake(conn, "two_nulls", magnitude=None, status=None)
     insert_quake(conn, "no_type", mag_type=None)
     insert_quake(conn, "no_depth", depth=None)
@@ -243,6 +243,13 @@ def test_quake_valid_row_counts_each_bad_row_once(conn):
     insert_quake(conn, "lat_out", latitude="90.5")
     insert_quake(conn, "lon_out", longitude="-180.5")
     assert counts(conn, "stage.quake_event") == {"valid_row": 9}
+
+
+def test_quake_valid_row_accepts_a_deleted_event_without_mag_type_only(conn):
+    insert_quake(conn, "gone", mag_type=None, status="deleted")
+    assert run_checks(conn, "stage.quake_event", DS) == []
+    insert_quake(conn, "no_type", mag_type=None)
+    assert counts(conn, "stage.quake_event") == {"valid_row": 1}
 
 
 def test_weather_daily_reconcile_passes_when_mart_matches_core(conn):
@@ -353,6 +360,30 @@ def test_quake_daily_reconcile_counts_reviewed_and_max_magnitude(conn):
     assert counts(conn, "stage.quake_daily") == {"reconcile": 2}
     conn.execute("update stage.quake_daily set reviewed_events = 2, max_magnitude = 4.5")
     assert counts(conn, "stage.quake_daily") == {"reconcile": 2}
+
+
+def delete_core_quake(conn, event_id, magnitude=9):
+    conn.execute(
+        "update core.quake_event set status = 'deleted', mag_type = null, magnitude = %s where event_id = %s",
+        (magnitude, event_id),
+    )
+
+
+def test_quake_daily_reconcile_leaves_deleted_events_out_of_every_measure(conn):
+    load_core_quakes(conn, 4)
+    delete_core_quake(conn, f"{DS}:3")
+    conn.execute("insert into stage.quake_daily values (%s, 3, 3, 4.5)", (DS,))
+    assert run_checks(conn, "stage.quake_daily", DS) == []
+    conn.execute("update stage.quake_daily set events = 4, reviewed_events = 4, max_magnitude = 9")
+    assert counts(conn, "stage.quake_daily") == {"reconcile": 2}
+
+
+def test_quake_daily_reconcile_expects_no_mart_row_for_a_day_of_only_deleted_events(conn):
+    load_core_quakes(conn, 1)
+    delete_core_quake(conn, f"{DS}:0")
+    assert run_checks(conn, "stage.quake_daily", DS) == []
+    conn.execute("insert into stage.quake_daily values (%s, 1, 0, 9)", (DS,))
+    assert counts(conn, "stage.quake_daily") == {"reconcile": 1}
 
 
 def test_quake_daily_reconcile_ignores_other_ds(conn):
