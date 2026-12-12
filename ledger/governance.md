@@ -176,3 +176,11 @@ Conditions (lead owns; none blocks the code on main):
 - C4: save T4's RED output next to T4.md or mark it "not saved" there.
 
 Evidence command: `uv run pytest tests/unit -q` -> 90 passed; `make -s test-int` -> 99 passed.
+
+## R23 (lead, 2026-12-12, after the M5 ponytail-review, finding F1)
+A quake body with any feature that fails parsing is refused at land (nothing lands; the Airflow retry or a later
+refetch fetches again), because R19 plus append-only raw otherwise sticks the day forever: a refetched good body lands
+beside the bad one and stage still reads both (reproduced by the reviewer and the fixer on a scratch DB). The R19 guard
+in QuakeJob.stage stays for files already on disk. Cost, accepted: a fresh bad body fails the `land` task with the
+Airflow task_failed alert and the rejected id in the task log, and leaves no `failed` run_log row. Option (b), keep
+landing and drill a manual delete, was rejected: it keeps a known stuck-day path for a manual step.
