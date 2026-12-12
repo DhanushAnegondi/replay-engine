@@ -47,7 +47,10 @@ class RawStore:
 
     def adopt(self, source, ds):
         for path in sorted((self.root / source).glob(f"{ds.isoformat()}.*.json.gz")):
-            payload = gzip.decompress(path.read_bytes())
+            try:
+                payload = gzip.decompress(path.read_bytes())
+            except (OSError, EOFError, zlib.error) as err:
+                raise RawIntegrityError(f"{path}: unreadable") from err
             if path.name != f"{ds.isoformat()}.{hashlib.sha256(payload).hexdigest()[:8]}.json.gz":
                 raise RawIntegrityError(f"{path}: content does not match its name")
             self.land(source, ds, payload)

@@ -85,3 +85,24 @@ def test_read_fails_on_a_valid_gzip_with_other_content(store, tmp_path):
     path.write_bytes(gzip.compress(b'{"features": [999]}', mtime=0))
     with pytest.raises(RawIntegrityError):
         store.read(landed)
+
+
+def _valid_gzip_name(payload):
+    return f"2024-01-15.{hashlib.sha256(payload).hexdigest()[:8]}.json.gz"
+
+
+def test_adopt_rejects_a_file_that_is_not_gzip_and_registers_nothing(store, tmp_path):
+    (tmp_path / "usgs").mkdir()
+    (tmp_path / "usgs" / "2024-01-15.deadbeef.json.gz").write_bytes(b"junk, not gzip")
+    with pytest.raises(RawIntegrityError):
+        store.adopt("usgs", DS)
+    assert store.conn.calls == []
+
+
+def test_adopt_rejects_a_truncated_gzip_and_registers_nothing(store, tmp_path):
+    (tmp_path / "usgs").mkdir()
+    path = tmp_path / "usgs" / _valid_gzip_name(PAYLOAD)
+    path.write_bytes(gzip.compress(PAYLOAD, mtime=0)[:10])
+    with pytest.raises(RawIntegrityError):
+        store.adopt("usgs", DS)
+    assert store.conn.calls == []
