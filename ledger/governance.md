@@ -225,3 +225,10 @@ Evidence command: `uv run pytest tests/unit -q` -> 90 passed; `make test-dags` -
   feature has no id). "rejected id in the task log" above means that warning line.
 - Fact-check of the post-9a68bc7 docs (11 errors) fixed in 011b163: links 195/0 missing, test anchors 16/0 bad,
   number-trace 132 rows/0 failures at b702817.
+
+## PLAN result 6 closed (lead, 2026-12-12)
+Repository created and main pushed at f1ffa83. First GitHub Actions run 48937291234
+(https://github.com/DhanushAnegondi/replay-engine/actions/runs/48937291234): both jobs success; log lines
+"All checks passed!", "79 files already formatted", "190 passed" (unit + integration), "5 passed" (spark), "15 passed"
+(dags). Final-gate condition "one green CI run on GitHub" is met. Remaining condition: an automated test of Airflow's
+own --reprocess failed selection (result 4 PARTLY).

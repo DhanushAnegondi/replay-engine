@@ -32,3 +32,6 @@ with the network cut) show identical hashes and zero lost events; (4) README and
 - 2026-12-12 M5 CLOSED: audit -> R19-R23 -> T1-T10 test-first -> drills D1-D7b PASS -> docs, fig-6, demo re-run.
   Governor ACCEPT WITH CONDITIONS (5f508f8); C1 reviews verbatim (91e15a0, c12f8d0), C2 this line + PLAN M5 rows +
   handoffs/M5.md, C4 T4 RED marked not saved. Suites 90/100/15/5 = 210. DAGs paused. Open: GitHub repo (user).
+- 2026-12-12 PUSHED: repo github.com/DhanushAnegondi/replay-engine created (user's fine-grained token; the session's
+  GitHub App token gets 403 on repo creation), main pushed at f1ffa83. First CI run 48937291234 green: test 35 s
+  (ruff, 190 passed), spark 2m42s (spark 5, dags 15). PLAN result 6 MET. Open: Airflow --reprocess failed test (result 4).

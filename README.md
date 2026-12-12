@@ -37,8 +37,9 @@ Read these before the numbers.
   kill, so it does not prove the in-flight case. The second drill covers marts only, one run.
 - **The independent oracle is a sample.** It compared 6 of 910 weather city-days and 3 of 91 quake days against the live
   APIs, with 0 unexplained differences ([oracle.md](docs/evidence/M3.2/oracle.md)). It is not a full comparison.
-- **CI has never run on GitHub.** The workflow passes `actionlint` locally ([ci.yml](.github/workflows/ci.yml)), but the
-  repository is not pushed yet, so PLAN result 6 is unmet ([governance.md](ledger/governance.md)).
+- **CI covers the code, not the live stack.** The first GitHub run ([run 48937291234](https://github.com/DhanushAnegondi/replay-engine/actions/runs/48937291234), commit `f1ffa83`) passed both
+  jobs: ruff, 190 unit + integration tests against a Postgres service, then 15 DAG and 5 Spark tests on the compose stack.
+  It runs no backfill, drill or live API call; those are the evidence files ([ci.yml](.github/workflows/ci.yml)).
 - **Everything ran on one machine.** Local Docker, keyless free APIs, no cloud. Timings below are laptop timings.
 
 Known issues, all open:
@@ -240,7 +241,7 @@ The definition of done in [PLAN.md](PLAN.md), item by item:
 | 3 | Q1 2024 backfill, completeness, oracle, 3 reruns, replay | Met, with the caveats above |
 | 4 | Failure drills are automated tests | Met for 5 drills. Crash recovery is partly manual (see Caveats) |
 | 5 | `obskit` and `dq` used by every DAG; failures write `ops.alert` | Met. Tested in `tests/dags` and `tests/integration` |
-| 6 | CI on GitHub | **Not met.** Workflow written, never run on GitHub |
+| 6 | CI on GitHub | **Met.** First run green: `test` 35 s (ruff, 190 passed), `spark` 2m42s (5 + 15 passed) ([run](https://github.com/DhanushAnegondi/replay-engine/actions/runs/48937291234)) |
 | 7 | README with stack diagram, figures, evidence, demo | This file |
 
 Notes on the numbers:
@@ -457,7 +458,6 @@ backfill republished the day.
 | Partition leases, Airflow pools, priority weights | Advisory locks and `max_active_runs` are enough on one laptop |
 | Table partitioning, batched Spark jobs, SCD2 for quakes, roles per layer, OpenLineage | Cost more code than a load this size needs |
 | Iceberg, dbt, Kafka, Kubernetes, Terraform, Celery, Great Expectations, Soda | Non-goals in [PLAN.md](PLAN.md) |
-| A GitHub CI run | Blocked until the repository exists |
 
 ## Run it
 
@@ -487,12 +487,12 @@ under `data/` and the Postgres volume are not in git, so a fresh clone must run 
 | `make check` | `ruff check` and the unit tests | All checks passed; 90 passed |
 
 Total: 210 tests (90 + 100 + 15 + 5), run at `5a667b9`. Real output: [docs/demo/test-output.md](docs/demo/test-output.md). CI ([ci.yml](.github/workflows/ci.yml))
-runs the same four suites (`tests/dags` since commit `a149df3`) with actions pinned to commit SHAs, and has never run on GitHub.
+runs the same four suites (`tests/dags` since commit `a149df3`) with actions pinned to commit SHAs. First GitHub run: green ([48937291234](https://github.com/DhanushAnegondi/replay-engine/actions/runs/48937291234)).
 
 ## How it was built
 
 Claude Code agents built it, one milestone at a time, each with a named owner agent, a skill list, a model and a reviewer
-([PLAN.md](PLAN.md)). A governor agent audited the M0.2 to M3.1 handoffs against that table in two gates (M0, and M1 to M3.1). The final governor gate (Fable) audited everything after that, including M3.2, M4 and the review-fix commits, and ruled ACCEPT WITH CONDITIONS: one green CI run on GitHub, and an automated test of Airflow's own `--reprocess failed` selection ([governance.md](ledger/governance.md), Final gate). Every Sol and Neon review is filed verbatim in [ledger/reviews/](ledger/reviews/). A tracer agent kept the run table to the end, workflow agents included ([agent-runs.md](ledger/agent-runs.md)). Recorded deviations include M1.1b on Opus, not Sonnet; the waived retroactive RED runs for M1.2, M1.3 and M2.2; and the M2.3 fold, which was not accepted, after which pipeline-tester added the missing crash-resume and empty-weather-day drills (`b3bce38`) ([governance.md](ledger/governance.md)). The
+([PLAN.md](PLAN.md)). A governor agent audited the M0.2 to M3.1 handoffs against that table in two gates (M0, and M1 to M3.1). The final governor gate (Fable) audited everything after that, including M3.2, M4 and the review-fix commits, and ruled ACCEPT WITH CONDITIONS: one green CI run on GitHub (met: [run 48937291234](https://github.com/DhanushAnegondi/replay-engine/actions/runs/48937291234)), and an automated test of Airflow's own `--reprocess failed` selection (still open) ([governance.md](ledger/governance.md), Final gate). Every Sol and Neon review is filed verbatim in [ledger/reviews/](ledger/reviews/). A tracer agent kept the run table to the end, workflow agents included ([agent-runs.md](ledger/agent-runs.md)). Recorded deviations include M1.1b on Opus, not Sonnet; the waived retroactive RED runs for M1.2, M1.3 and M2.2; and the M2.3 fold, which was not accepted, after which pipeline-tester added the missing crash-resume and empty-weather-day drills (`b3bce38`) ([governance.md](ledger/governance.md)). The
 project memory is in [ledger/](ledger/): [STATE](ledger/STATE.md), [governance](ledger/governance.md),
 [lessons](ledger/lessons.md) (L-001 to L-019), [agent runs](ledger/agent-runs.md) and [handoffs](ledger/handoffs/).
 
