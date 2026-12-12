@@ -17,6 +17,7 @@ packages = ["src/replay", "src/obskit", "src/dqkit"]
 [tool.ruff]
 line-length = 110
 target-version = "py312"
+extend-exclude = ["docs/evidence"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]
