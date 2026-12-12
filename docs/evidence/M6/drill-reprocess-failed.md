@@ -31,7 +31,7 @@ weather_hourly True
 T=2026-12-12T06:31:06Z
 [{"dag_id": "weather_hourly", "run_id": "backfill__2024-02-24T00:00:00+00:00", "state": "success", "run_after": "2024-02-24T00:00:00+00:00", "logical_date": "2024-02-23T00:00:00+00:00", "start_date": "2026-12-12T00:33:01.253962+00:00", "end_date": "2026-12-12T00:33:02.231631+00:00"}, {"dag_id": "weather_hourly", "run_id": "backfill__2024-02-23T00:00:00+00:00", "state": "success", "run_after": "2024-02-23T00:00:00+00:00", "logical_date": "2024-02-22T00:00:00+00:00", "start_date": "2026-12-12T00:33:01.252999+00:00", "end_date": "2026-12-12T00:33:02.218363+00:00"}, {"dag_id": "weather_hourly", "run_id": "backfill__2024-02-22T00:00:00+00:00", "state": "success", "run_after": "2024-02-22T00:00:00+00:00", "logical_date": "2024-02-21T00:00:00+00:00", "start_date": "2026-12-12T00:32:57.431665+00:00", "end_date": "2026-12-12T00:33:00.185120+00:00"}]
 ```
-### 1c. list-runs --no-backfill
+### 1c. list-runs --no-backfill (run with `--start-date 2024-02-21 --end-date 2024-02-24`; see the corrections at the end)
 ```
 T=2026-12-12T06:31:09Z
 []
@@ -58,7 +58,7 @@ exit=0
 T0=2026-12-12T06:31:27Z (db now(): 2026-12-12 06:31:27.287289+00)
 ```
 ### 1f. ops.partition_hash before (table|ds|hash|row_count; one row per try)
-Query: `select table_name, ds, hash, row_count from ops.partition_hash where ds between '2024-02-21' and '2024-02-23' order by 1,2,3`. 51 rows. Distinct (table, ds, hash) in `1e`, deduplicated:
+Query: `select table_name, ds, hash, row_count from ops.partition_hash where ds between '2024-02-21' and '2024-02-23' order by 1,2,3`. 60 rows (corrected from 51, see the end). Distinct (table, ds, hash) in `1f`, deduplicated:
 ```
 core.quake_event|2024-02-21|ed025818a1ed61b8ec1b265fbe8b9c7eaba027974ee694bfbd57e2f117b1c7e8
 core.quake_event|2024-02-22|855416800caf0816546addd77b5fafab1ea16bde9a062f4dcbb267abe8e313ae

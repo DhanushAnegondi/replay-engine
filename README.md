@@ -282,7 +282,7 @@ The manual scheduler-kill drills ([05-chaos.md](docs/evidence/M3.1/05-chaos.md))
 
 | Drill | What was killed | Result |
 |---|---|---|
-| A, weather slice 2024-02-01..10 | `airflow-scheduler`, once 4 new weather days were published | Every day still had 240 weather rows and its prior hash; no `load` was in flight. After `docker compose up -d --wait` the scheduler resumed the backfill by itself and published the other 6 days (all 10 run_log rows since the start are try 6, 4 of them from before the kill). A `--reprocess failed` run during that resume was refused (`AlreadyRunningBackfill`, exit 3). Run again after the old backfill completed, it took 26 s, printed 10 success and loaded nothing |
+| A, weather slice 2024-02-01..10 | `airflow-scheduler`, once 4 new weather days were published | Every day still had 240 weather rows and its prior hash; no `load` was in flight. After `docker compose up -d --wait` the scheduler resumed the backfill by itself and published the other 6 days (all 10 run_log rows since the start are try 6, 4 of them from before the kill). A `--reprocess failed` run during that resume was refused (`AlreadyRunningBackfill`, exit 3 at the time; since `9cb774d` the script waits for the running backfill, L-010). Run again after the old backfill completed, it took 26 s, printed 10 success and loaded nothing |
 | B, marts slice 2024-02-01..10 | `airflow-scheduler`, with a Spark `load` running | `ops.run_log` had no new row at the kill and every day was at its prior hash. The restarted scheduler retried the two killed loads as try 7 and published them. `--reprocess failed` found nothing left |
 
 A killed try writes nothing to `ops.run_log` or `ops.alert`. Airflow's `task_instance` history is the only record of it.
@@ -331,7 +331,7 @@ The estimate for the Spark backfill was about 15 min for 91 days; the measured w
 
 ## Operations
 
-The DAGs start paused. `scripts/backfill.py` unpauses each DAG it backfills, because Airflow queues a backfill run only on an unpaused DAG. Since M6 (commit `b76bbc7`) it pauses the DAG again when the step ends, if it found the DAG paused ([runbook](docs/runbook.md), L-008). On a timeout (exit 2) or an exit 3 the DAG stays unpaused, because runs are still active. Pause it by hand then (`docker compose exec -T airflow-scheduler airflow dags pause <dag>`). The one live run the scheduler may create at unpause still fails the `not_null` audit while ERA5's lag stands.
+The DAGs start paused. `scripts/backfill.py` unpauses each DAG it backfills, because a queued backfill run moves to running only while the DAG is unpaused (Airflow 3.4.1 `dagrun.py`, `is_paused` check). Since M6 (commit `b76bbc7`) it pauses the DAG again when the step ends, if it found the DAG paused ([runbook](docs/runbook.md), L-008). On a timeout (exit 2) the DAG stays unpaused, because runs are still active; an exit 3 (any failed Airflow CLI call) also skips the re-pause, and runs may be active if the backfill was already created. Pause it by hand then (`docker compose exec -T airflow-scheduler airflow dags pause <dag>`). The one live run the scheduler may create at unpause still fails the `not_null` audit while ERA5's lag stands.
 
 What Airflow selects per `--reprocess` value, for dates already in the range ([T1](docs/evidence/M6/tdd/T1.md), checked by [test_reprocess_selection.py](tests/dags/test_reprocess_selection.py)):
 

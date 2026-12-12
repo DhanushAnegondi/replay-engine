@@ -15,9 +15,9 @@ Save the snapshot before any rewrite; after a rerun or replay the four snapshot 
   logical date, so ds D never loads. Delete such runs first (REST `DELETE /api/v2/dags/{dag}/dagRuns/{run_id}`),
   or keep `dags test` out of ranges you will backfill. Check with `airflow backfill create ... --dry-run`:
   every date in the range must be listed.
-- `scripts/backfill.py` unpauses each DAG, because Airflow queues a backfill run only on an unpaused DAG (L-008).
-  When the step ends it pauses the DAG again if it found it paused (commit `b76bbc7`). After a timeout (exit 2) or
-  exit 3 the DAG stays unpaused, because runs are still active: pause it by hand. The one live run the scheduler may
+- `scripts/backfill.py` unpauses each DAG, because a queued backfill run moves to running only while the DAG is unpaused (Airflow 3.4.1 `dagrun.py`, `is_paused` check) (L-008).
+  When the step ends it pauses the DAG again if it found it paused (commit `b76bbc7`). After a timeout (exit 2) the
+  DAG stays unpaused because runs are still active; after an exit 3 (a failed Airflow CLI call) it may too: pause it by hand. The one live run the scheduler may
   create at unpause still fails its not_null audit while the ERA5 lag stands, and marts refuse to build; that is
   expected, not a backfill failure. Drill D saw no live run ([drill-reprocess-failed.md](evidence/M6/drill-reprocess-failed.md)).
 
