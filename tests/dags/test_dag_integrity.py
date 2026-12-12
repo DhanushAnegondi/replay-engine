@@ -46,10 +46,10 @@ def test_tasks_retry_twice_and_alert_on_failure(dagbag, dag_id):
 
 
 @pytest.mark.parametrize("dag_id", ["weather_hourly", "quake_events"])
-def test_load_runs_after_a_skipped_land(dagbag, dag_id):
+def test_load_runs_only_after_a_successful_land(dagbag, dag_id):
     load = dagbag.get_dag(dag_id).get_task("load")
     assert load.upstream_task_ids == {"land"}
-    assert load.trigger_rule == "none_failed"
+    assert load.trigger_rule == "all_success"
 
 
 @pytest.mark.parametrize("dag_id", ["weather_hourly", "quake_events"])

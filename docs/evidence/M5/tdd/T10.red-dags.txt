@@ -1,0 +1,8 @@
+E         + none_failed
+
+tests/dags/test_dag_integrity.py:52: AssertionError
+=========================== short test summary info ============================
+FAILED tests/dags/test_dag_integrity.py::test_load_runs_only_after_a_successful_land[weather_hourly]
+FAILED tests/dags/test_dag_integrity.py::test_load_runs_only_after_a_successful_land[quake_events]
+2 failed, 13 passed in 2.38s
+make: *** [Makefile:30: test-dags] Error 1

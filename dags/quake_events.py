@@ -34,7 +34,7 @@ def quake_events():
                 replay=params["replay"],
             )
 
-    @task(trigger_rule="none_failed")
+    @task
     def load(data_interval_start=None, run_id=None, ti=None):
         settings = Settings.from_env()
         with connect(settings.warehouse_dsn) as conn:
