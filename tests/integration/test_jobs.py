@@ -350,3 +350,20 @@ def test_marts_publish_both_tables_from_the_locked_core_day(db, store, warehouse
     for table, function in marts:
         assert logged_hashes(db, table, DS) == [current_hash(db, function, DS)] * 2
     assert db.execute("select count(*) from mart.weather_daily").fetchone() == (10,)
+
+
+def test_a_monitor_error_after_publish_is_logged_and_the_published_run_stands(db, store, monkeypatch, caplog):
+    monkeypatch.setattr(sources, "fetch_quakes", lambda ds: QUAKES)
+    land_quakes(store, DS)
+
+    def broken_volume(self, *args, **kwargs):
+        raise psycopg.OperationalError("connection lost during the volume query")
+
+    monkeypatch.setattr("obskit.Monitor.volume", broken_volume)
+    with caplog.at_level("ERROR", logger="replay.jobs"):
+        QuakeJob(store.root).run(db, DS, "run", 1)
+
+    statuses = [s for (s,) in db.execute("select status from ops.run_log where dag_id = 'quake_events'")]
+    assert statuses == ["published"]
+    assert db.execute("select count(*) from core.quake_event where ds = %s", (DS,)).fetchone()[0] > 0
+    assert "volume monitor failed" in caplog.text

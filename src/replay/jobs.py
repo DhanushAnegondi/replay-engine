@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date
@@ -14,6 +15,8 @@ from replay import sources
 from replay.db import advisory_locks
 from replay.parse import parse_quakes, parse_weather
 from replay.raw import LandedFile, RawStore
+
+log = logging.getLogger(__name__)
 
 QUAKE_VOLUME_BOUNDS = (1, 5000)
 WEATHER_COLUMNS = (
@@ -333,7 +336,10 @@ class QuakeJob(PartitionJob):
     def run(self, conn, ds, run_id, try_number):
         result = super().run(conn, ds, run_id, try_number)
         monitor = Monitor(conn, self.dag_id, ds, run_id, sinks_from_env(conn))
-        monitor.report(monitor.volume("core.quake_event", *QUAKE_VOLUME_BOUNDS))
+        try:
+            monitor.report(monitor.volume("core.quake_event", *QUAKE_VOLUME_BOUNDS))
+        except psycopg.Error:
+            log.exception("quake %s: volume monitor failed after publish", ds)
         return result
 
 
