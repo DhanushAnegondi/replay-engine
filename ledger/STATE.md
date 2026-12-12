@@ -35,3 +35,11 @@ with the network cut) show identical hashes and zero lost events; (4) README and
 - 2026-12-12 PUSHED: repo github.com/DhanushAnegondi/replay-engine created (user's fine-grained token; the session's
   GitHub App token gets 403 on repo creation), main pushed at f1ffa83. First CI run 48937291234 green: test 35 s
   (ruff, 190 passed), spark 2m42s (spark 5, dags 15). PLAN result 6 MET. Open: Airflow --reprocess failed test (result 4).
+
+## M6 Airflow hardening (opened 2026-12-12, user: "fix the airflow part as well, use pstack skills")
+Objective: Airflow's side proven and fixed with the pstack process (poteto-mode worker.md + principle leaves).
+Expected result: (1) an automated test, run in CI, of Airflow 3.4.1's own reprocess selection (none / failed /
+completed) against the real metadata DB, closing PLAN result 4; (2) the flagged Airflow behaviours fixed test-first
+(live run started by unpause, L-008; pointless retries on replay with a missing file), each reviewed; (3) a live
+drill where only a failed day reruns under --reprocess failed, hashes unchanged, DAGs paused; (4) docs, governor gate,
+push, green CI.
