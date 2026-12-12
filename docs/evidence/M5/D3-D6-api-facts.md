@@ -122,3 +122,16 @@ The page says nothing about fractional seconds in these parameter rows.
 - USGS bodies were identical, including `metadata.generated`; the expectation of a differing `metadata.generated` was not met. The plan's D3 line ("the `generationtime_ms` and `metadata.generated` diffs") should read as Open-Meteo only, or be re-run at a longer gap.
 - Against the stored file, live call 2 differed in 9 `generationtime_ms` paths, not 10: one city's value was identical. Timing jitter, not a data difference; not investigated further.
 - No bug in `src/` found; nothing fixed.
+
+## D6 closed by the lead (2026-12-12, 2 live calls through the scheduler container, project User-Agent)
+
+Event `us6000m0wa`, origin exactly `2024-01-01T01:05:25` (time % 1000 == 0, found in the stored usgs raw files):
+
+```
+start=2024-01-01T01:05:00 end=2024-01-01T01:05:25 -> 200 found=True ids=['us6000m0wa']
+start=2024-01-01T01:05:25 end=2024-01-01T01:05:59 -> 200 found=True ids=['us6000m0wa']
+```
+
+Verdict: USGS `endtime` and `starttime` are both inclusive at whole seconds, and (drill above) fractional
+seconds are cut. So `[ds, ds+1]` can return an event at exactly next midnight; T5's end-exclusive filter in
+`QuakeJob.stage` is needed and correct. D6 PASS.
