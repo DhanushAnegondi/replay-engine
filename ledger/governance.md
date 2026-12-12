@@ -121,3 +121,58 @@ plan in docs/evidence/M5/00-audit-plan.md.
 - R22: a replay run lands from disk only (adopt) and fails if a raw file is missing; it never fetches.
 - Accepted as planned: T1 body check before land, T4 adopt integrity error, T5 inclusive-endtime filter,
   T6 envelope determinism tests. Dropped with reasons in the plan table.
+
+## M5 governor gate (governor, Fable, 2026-12-12, run_id 2026-12-12-M5, at 9a68bc7)
+
+Verdict: ACCEPT WITH CONDITIONS. ESCALATE on L-019 (second occurrence).
+
+Re-run by the governor at 9a68bc7, clean tree:
+- `uv run pytest tests/unit -q`: 90 passed, exit 0 (the gate brief said 84; 84 + 6 from T9, README says 90).
+- `make -s test-int` (scratch database `warehouse_test_<pid>`): 99 passed, exit 0.
+- `uv run ruff check .` clean; `ruff format --check`: 77 files already formatted.
+- Warehouse, read-only transaction, 3 README numbers: `core.quake_event` Q1 = 6366 rows, 6328 live + 38 deleted,
+  91 days (README 159, 252); `core.weather_hourly` Q1 = 21840 rows, 91 days (README 68, 230); `raw.landed_file` =
+  280, usgs 184 + open_meteo 96 (README 88, 255). All three match. All 3 DAGs paused.
+- Not re-run by the governor: dags 11, spark 5 (lead-verified only), and no drill was repeated.
+
+Objective (STATE.md "M5 API hardening"), by expected result:
+1. Audit verified by 2 skeptics: met (audit.json 30 findings, 23 survived; trace 2204-2572).
+2. Fixes test-first: met for T1, T2, T3, T5, T8, T9 (saved RED with assertion failures, GREEN, mutation killed).
+   T4 RED is prose in T4.md with no saved output. T6 has no RED by nature (tests of existing behaviour) and a
+   sensitivity check in its place, one surviving mutant explained. Acceptable.
+3. Drills: met. D1 real network cut, 12 of 12 hashes equal, missing raw file fails closed; D2/D5 fault injection;
+   D7b refetch: 91 files all differ in bytes, 6328 shared features property-identical, gone_ids 0, weather and mart
+   hashes equal. `core.quake_event` hash moved only by the 38 tombstones (R20), stated in the README.
+4. README and design from evidence: met; 3 fact-checkers ran and 9a68bc7 fixed their findings.
+5. Governor gate on Fable: this entry.
+User request: validate-before-land, fail on any reject, raw bytes kept, replay never fetches, per-call byte
+differences proven harmless, canonicalisation and lookback dropped as over-engineering. Met.
+
+Violations (trace.jsonl line ranges):
+- V1, L-019 repeated, ESCALATE. 7 code-reviewer runs (2600-2771) loaded 0 skills (frontmatter: agent-contract,
+  ponytail-review). pipeline-tester T6 (2695-2707) loaded 0 of pipeline-testing, official-docs-only. 4 of 6
+  pipeline-maintainer runs (2779, 2803, 2876, 2910, 2962 ranges; only 2830 and 3075 loaded any) loaded 0 and none
+  loaded pipeline-operations. python-agent T4 skipped python-standards; etl-developer T1 skipped
+  pipeline-design-patterns; data-quality-checker T2 skipped data-quality. No M5 agent loaded agent-contract.
+- V2, reviewer verdicts not in the ledger (L-011, agent-contract rule 16). The T1-T8 code-reviewer runs exist in the
+  trace but no verdict is persisted: `ledger/reviews/` has no M5 file. T9 (71d4f5a, `scripts/backfill.py`) has no
+  reviewer run at all: the only trace rows naming it are the builder (3063) and the lead (3040).
+- V3, no `ponytail-review` Skill call anywhere after line 2203 (agent-contract rule 13; builders and reviewers).
+- V4, PLAN.md has no M5 row (owner, skills, model, reviewer); the audit plan's "Agent/Skills" lines stood in for it.
+  No `ledger/handoffs/M5.md`; STATE.md M5 not closed; `ledger/agent-runs.md` has no M5 section (tracer did not run).
+- V5, L-012/L-017 repeated by the lead: every build, review and drill agent from 2579 to 3033 printed no
+  TRACE_CONTEXT. Already recorded in d8553c0 and fixed from 3041 on. L-020 (mutation on an uncommitted fix, T1, T3,
+  T4, T5) recorded and obeyed by T9. No further action beyond the record.
+- V6, governor self-report: this run had no Skill tool; verification-gate and agent-contract arrived as preloaded
+  skill text, so the trace shows 0 Skill calls for this session too.
+
+Conditions (lead owns; none blocks the code on main):
+- C1: an independent code-reviewer (Sol, Astra or Fable) reviews 71d4f5a, and the T1-T8 reviewer verdicts are
+  written verbatim to `ledger/reviews/m5-code.md`. Until then M5 code review is unproven, not passed.
+- C2: add the M5 rows to PLAN.md, write `ledger/handoffs/M5.md`, close M5 in STATE.md, run the tracer for
+  lines 2203 onward.
+- C3: for L-019, the lead changes the brief so the skill list is named in each brief and the handoff lists skills
+  loaded; a third occurrence is SEND-BACK.
+- C4: save T4's RED output next to T4.md or mark it "not saved" there.
+
+Evidence command: `uv run pytest tests/unit -q` -> 90 passed; `make -s test-int` -> 99 passed.
