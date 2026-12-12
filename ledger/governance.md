@@ -27,3 +27,13 @@
 - M2.3 fold rejected: pipeline-tester dispatched for crash-resume and empty-weather-day tests (tests/integration/test_drills.py).
 - M3.1 conditions accepted: README states "byte-identical" = equal sha256 over business-column text; replay "zero API calls"
   = inferred from land skipped 91/91 and no new raw files; crash recovery = Airflow auto-resume + one manual mart drill.
+
+## Code review M1.1/M1.2/M2.2/M2.4 (code-reviewer, Sol, 2026-12-12) - lead rulings
+- raw.py:32 shared temp path: FIXED b6ffcb0 (mkstemp per landing).
+- jobs.py:129 null weather file never refetched: ACCEPTED as R18, etl-developer (Opus) dispatched.
+- jobs.py:325 quake volume monitor error after publish fails the task: DOWNGRADED to LATER. The Airflow retry republishes
+  identically (newer-wins MERGE is idempotent), so no data harm; a spurious failed try only. Known issue in README.
+- obskit core.py:74 webhook URL (token) in logs: FIXED b6ffcb0, RED 2 failed -> GREEN, tests assert token absent.
+- ci.yml:48 bind-mount dirs created as root: FIXED b6ffcb0 (`make up` creates logs/ data/ first); actionlint exit 0.
+- LATER, not scheduled: lock test does not prove stage+audit are locked; obskit `where` is trusted SQL; Spark partial-write retry test.
+- Verdicts: M1.2, M2.4 ship after b6ffcb0; M2.2 ship; M1.1 ship after R18.
