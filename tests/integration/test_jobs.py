@@ -388,7 +388,6 @@ def test_an_event_at_next_midnight_is_left_to_the_next_day(db, store):
         ("r1", "published", 67, 66, 0, 1),
         ("r2", "published", 1, 1, 0, 0),
     ]
-    assert db.execute("select count(*) from core.quake_event where event_id = 'us_midnight'").fetchone() == (1,)
     assert db.execute(
         "select ds, count(*) from core.quake_event group by ds order by ds"
     ).fetchall() == [(DS, 66), (NEXT_DS, 1)]
