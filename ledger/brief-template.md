@@ -19,3 +19,4 @@ TRACE_CONTEXT: run_id=<date-milestone>; parent_agent=lead
 - Workflow scripts: put this brief's TRACE_CONTEXT line in every `agent()` prompt, and each agent prints it first. A workflow agent with no trace line cannot be counted (L-017).
 - External-provider briefs (antigravity, codex): ask for tool-call count and skills in the handoff; the trace writes no rows for them (L-018).
 - Load every skill your agent definition lists in its frontmatter and your PLAN row, even when it is preloaded (L-019).
+- Mutation checks: commit the fix first, then mutate, then restore with `git checkout -- <file>` (L-020).
