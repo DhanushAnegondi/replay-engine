@@ -145,7 +145,9 @@ def main() -> int:
         label = f"{step.dag_id} {step.start}..{step.end}"
         if upstream_gaps(step, skip=set()):
             return 1
-        airflow("dags", "unpause", step.dag_id)
+        was_paused = any(
+            row["is_paused"] for row in json.loads(airflow("dags", "unpause", step.dag_id, "-o", "json"))
+        )
         command = [
             "backfill", "create", "--dag-id", step.dag_id,
             "--from-date", step.start.isoformat(), "--to-date", step.end.isoformat(),
@@ -161,6 +163,8 @@ def main() -> int:
         if states is None:
             print(f"{label}: timed out after {args.timeout_minutes} min, runs still queued or running")
             return 2
+        if was_paused:
+            airflow("dags", "pause", step.dag_id)
         failed = sorted(day for day, state in states.items() if state != "success")
         print(f"{label}: {len(states) - len(failed)} success, {len(failed)} failed {failed}")
         if failed:

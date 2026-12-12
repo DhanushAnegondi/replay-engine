@@ -110,7 +110,7 @@ def root_backfill_argv(monkeypatch, *flags):
     )  # fmt: skip
     created = []
     monkeypatch.setattr(backfill, "upstream_gaps", lambda step, skip: False)
-    monkeypatch.setattr(backfill, "airflow", lambda *args: "")
+    monkeypatch.setattr(backfill, "airflow", lambda *args: "[]")
     monkeypatch.setattr(backfill, "create_backfill", lambda args, timeout_s: created.append(args) or True)
     monkeypatch.setattr(
         backfill, "wait", lambda step, timeout_s: {"2024-01-01": "success", "2024-01-02": "success"}
@@ -136,3 +136,48 @@ def reprocess_of(argv):
 )
 def test_replay_and_refetch_rerun_done_days_unless_reprocess_is_explicit(monkeypatch, flags, expected):
     assert reprocess_of(root_backfill_argv(monkeypatch, *flags)) == expected
+
+
+PAUSED = '[{"dag_id": "weather_hourly", "is_paused": true}]'
+DONE = {"2024-01-01": "success", "2024-01-02": "success"}
+PAUSE = ("dags", "pause", "weather_hourly")
+
+
+def main_with(monkeypatch, unpause_output, states):
+    monkeypatch.setattr(
+        "sys.argv",
+        ["backfill.py", "--dag", "weather_hourly", "--from", "2024-01-01", "--to", "2024-01-02",
+         "--no-downstream"],
+    )  # fmt: skip
+    calls = []
+    monkeypatch.setattr(backfill, "upstream_gaps", lambda step, skip: False)
+    monkeypatch.setattr(
+        backfill, "airflow", lambda *args: calls.append(args) or (unpause_output if "unpause" in args else "")
+    )
+    monkeypatch.setattr(backfill, "create_backfill", lambda args, timeout_s: True)
+    monkeypatch.setattr(backfill, "wait", lambda step, timeout_s: states)
+    return backfill.main(), calls
+
+
+def test_a_dag_found_paused_is_paused_again_after_a_clean_backfill(monkeypatch):
+    code, calls = main_with(monkeypatch, PAUSED, DONE)
+    assert code == 0
+    assert calls[-1] == PAUSE
+
+
+def test_a_dag_found_unpaused_is_left_unpaused(monkeypatch):
+    code, calls = main_with(monkeypatch, "[]", DONE)
+    assert code == 0
+    assert PAUSE not in calls
+
+
+def test_a_timed_out_backfill_leaves_the_dag_unpaused_so_active_runs_keep_scheduling(monkeypatch):
+    code, calls = main_with(monkeypatch, PAUSED, None)
+    assert code == 2
+    assert PAUSE not in calls
+
+
+def test_a_dag_found_paused_is_paused_again_after_a_failed_day(monkeypatch):
+    code, calls = main_with(monkeypatch, PAUSED, {"2024-01-01": "success", "2024-01-02": "failed"})
+    assert code == 1
+    assert calls[-1] == PAUSE
