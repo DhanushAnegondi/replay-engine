@@ -3,22 +3,22 @@
 Real output of the four test commands, run at the revision on the first line. Dev DSN password redacted.
 
 ```text
-rev 503ca5b 2026-12-12T04:53:44Z
+rev 5a667b9 2026-12-12T05:24:57Z
 ### $ uv run pytest tests/unit -q
 ........................................................................ [ 80%]
 ..................                                                       [100%]
-90 passed in 0.52s
+90 passed in 0.54s
 ### exit=0
 ### $ make test-int
-TEST_ADMIN_DSN=postgresql://postgres:<redacted>@localhost:5433/postgres uv run pytest tests/integration -q
+TEST_ADMIN_DSN=<redacted>ql://<redacted>:<redacted>@localhost:5433/<redacted> uv run pytest tests/integration -q
 ........................................................................ [ 72%]
-...........................                                              [100%]
-99 passed in 8.37s
+............................                                             [100%]
+100 passed in 8.46s
 ### exit=0
 ### $ make test-dags
 docker compose exec -T airflow-scheduler python -m pytest /opt/airflow/tests/dags -q
-...........                                                              [100%]
-11 passed in 2.33s
+...............                                                          [100%]
+15 passed in 2.25s
 ### exit=0
 ### $ make test-spark
 docker compose exec -T airflow-scheduler python -m pytest /opt/airflow/tests/spark -q
@@ -29,6 +29,6 @@ tests/spark/test_spark_marts.py::test_weather_daily_aggregates_per_city
     require_minimum_pandas_version()
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-5 passed, 1 warning in 12.44s
+5 passed, 1 warning in 12.26s
 ### exit=0
 ```

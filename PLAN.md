@@ -49,6 +49,12 @@ Governor (Fable) audits every handoff against this table; tracer (Haiku) keeps `
 | M3.2 | Independent reconciliation oracle | Neon (`gemini-4-neon`) | `fact-checker` brief | Neon | - |
 | M4.1 | Stack diagram + internal figures (agent-harness article style) | `diagram-maker` | `stack-diagram`, `diagram-design` | Sonnet | `design-reviewer` (Neon) |
 | M4.2 | README, evidence, demo | `results-capturer` | `results-capture`, `technical-writing`, `show-me-your-work` | Sonnet | `fact-checker` (Neon) |
+| M5.0 | API ingestion audit: 5 lenses, 2 skeptics per finding, fix plan (after user review) | lead (Workflow) | `official-docs-only`, `pipeline-design-patterns`, `debugging` | Sonnet | Opus synthesis |
+| M5.1 | T1 body check, T3 replay never fetches, T5 endtime, T8 deletions, T10 R23 | `etl-developer` | `pipeline-design-patterns`, `python-standards`, `pipeline-testing`, `ponytail` | Sonnet | `code-reviewer` + `ponytail-review` (Fable) |
+| M5.2 | T2 reject fails the day (R19) | `data-quality-checker` | `data-quality`, `pipeline-testing`, `ponytail` | Sonnet | `code-reviewer` |
+| M5.3 | T4 adopt integrity, T6 envelope determinism tests, T9 backfill flags | `python-agent`, `pipeline-tester`, `etl-developer` | `python-standards`, `pipeline-testing`, `orchestration` | Sonnet | `code-reviewer`, `ponytail-review` on tests |
+| M5.4 | Drills D1-D7b on the real stack (offline replay, faults, live API, refetch) | `pipeline-maintainer` | `pipeline-operations`, `pipeline-change`, `verification-gate` | Sonnet | independent check (Sonnet; Fable for D7) |
+| M5.5 | fig-6, design/runbook, README, demo re-run | `diagram-maker`, `pipeline-maintainer`, `results-capturer` | `diagram-design`, `pipeline-operations`, `results-capture`, `whiteboard`, `agent-browser` | Sonnet | `fact-checker` x3 + `design-reviewer` |
 | Gate | Final acceptance | `governor` | `verification-gate`, `agent-contract` | Fable | - |
 
 Reviewers: Astra (`gpt-6.3-astra`, Codex) and Fable (`claude-fable-5-2`) are approved for any review or gate, alone

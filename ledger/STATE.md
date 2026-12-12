@@ -29,3 +29,6 @@ Expected result: (1) audit findings verified by 2 skeptics each; (2) each surviv
 GREEN) by its assigned agent; (3) break-it drills on the real stack (fault injection, API refetch, offline replay
 with the network cut) show identical hashes and zero lost events; (4) README and design updated from evidence;
 (5) governor gate on Fable.
+- 2026-12-12 M5 CLOSED: audit -> R19-R23 -> T1-T10 test-first -> drills D1-D7b PASS -> docs, fig-6, demo re-run.
+  Governor ACCEPT WITH CONDITIONS (5f508f8); C1 reviews verbatim (91e15a0, c12f8d0), C2 this line + PLAN M5 rows +
+  handoffs/M5.md, C4 T4 RED marked not saved. Suites 90/100/15/5 = 210. DAGs paused. Open: GitHub repo (user).

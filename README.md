@@ -480,13 +480,13 @@ under `data/` and the Postgres volume are not in git, so a fresh clone must run 
 
 | Command | Runs | Result at this revision |
 |---|---|---|
-| `uv run pytest tests/unit -q` | Planner, backfill script, hashes, parsers, raw, sources, obskit | 90 passed in 0.52 s |
-| `make test-int` | Integration tests against a test database on the compose Postgres: jobs, drills, dq, raw, migrate, schema, obskit | 99 passed in 8.37 s |
-| `make test-dags` | DAG integrity: imports, schedule, retries, alert callback, `land` and `load` rules | 11 passed in 2.37 s |
-| `make test-spark` | The Spark mart job, in the Airflow container | 5 passed in 12.44 s |
+| `uv run pytest tests/unit -q` | Planner, backfill script, hashes, parsers, raw, sources, obskit | 90 passed in 0.54 s |
+| `make test-int` | Integration tests against a test database on the compose Postgres: jobs, drills, dq, raw, migrate, schema, obskit | 100 passed in 8.46 s |
+| `make test-dags` | DAG integrity: imports, schedule, retries, alert callback, `land` and `load` rules, replay param wiring | 15 passed in 2.25 s |
+| `make test-spark` | The Spark mart job, in the Airflow container | 5 passed in 12.26 s |
 | `make check` | `ruff check` and the unit tests | All checks passed; 90 passed |
 
-Total: 205 tests (90 + 99 + 11 + 5), run at `503ca5b`. Real output: [docs/demo/test-output.md](docs/demo/test-output.md). CI ([ci.yml](.github/workflows/ci.yml))
+Total: 210 tests (90 + 100 + 15 + 5), run at `5a667b9`. Real output: [docs/demo/test-output.md](docs/demo/test-output.md). CI ([ci.yml](.github/workflows/ci.yml))
 runs the same four suites (`tests/dags` since commit `a149df3`) with actions pinned to commit SHAs, and has never run on GitHub.
 
 ## How it was built
