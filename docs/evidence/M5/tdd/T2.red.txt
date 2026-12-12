@@ -1,0 +1,40 @@
+.FF                                                                      [100%]
+=================================== FAILURES ===================================
+__ test_one_malformed_quake_feature_fails_the_day_and_keeps_the_published_day __
+
+db = <psycopg.Connection [IDLE] (host=localhost port=5433 user=postgres database=warehouse_test_569573) at 0x700fbf4d3cb0>
+store = <replay.raw.RawStore object at 0x700fbf55dac0>
+
+    def test_one_malformed_quake_feature_fails_the_day_and_keeps_the_published_day(db, store):
+        job = QuakeJob(store.root)
+        store.land("usgs", DS, QUAKES)
+        job.run(db, DS, "r1", 1)
+        published_hash = current_hash(db, "quake_event_hash", DS)
+        no_id = {"type": "Feature", "properties": {"updated": 1}, "geometry": {"coordinates": [1, 2, 3]}}
+        store.land("usgs", DS, collection(fixture_features()[0], no_id))
+    
+>       with pytest.raises(ValueError, match="1 of 68 features failed parsing"):
+E       Failed: DID NOT RAISE ValueError
+
+tests/integration/test_jobs.py:336: Failed
+___ test_schema_drift_rejecting_every_feature_does_not_publish_an_empty_day ____
+
+db = <psycopg.Connection [IDLE] (host=localhost port=5433 user=postgres database=warehouse_test_569573) at 0x700fbf658b00>
+store = <replay.raw.RawStore object at 0x700fbf65b500>
+
+    def test_schema_drift_rejecting_every_feature_does_not_publish_an_empty_day(db, store):
+        drifted = copy.deepcopy(fixture_features()[:5])
+        for feature in drifted:
+            feature["properties"]["updatedAt"] = feature["properties"].pop("updated")
+        store.land("usgs", DS, collection(*drifted))
+    
+>       with pytest.raises(ValueError, match="5 of 5 features failed parsing"):
+E       Failed: DID NOT RAISE ValueError
+
+tests/integration/test_jobs.py:353: Failed
+------------------------------ Captured log call -------------------------------
+ERROR    obskit:core.py:47 alert {'source': 'quake_events', 'ds': datetime.date(2024, 1, 15), 'run_id': 'r1', 'check': 'volume:core.quake_event', 'violations': 1, 'detail': 'observed 0 rows, bounds 1..5000'}
+=========================== short test summary info ============================
+FAILED tests/integration/test_jobs.py::test_one_malformed_quake_feature_fails_the_day_and_keeps_the_published_day
+FAILED tests/integration/test_jobs.py::test_schema_drift_rejecting_every_feature_does_not_publish_an_empty_day
+2 failed, 1 passed, 18 deselected in 0.54s

@@ -189,6 +189,26 @@ def test_quake_rejects_missing_id_or_updated_before_dedup():
     assert rejected == 4
 
 
+def test_quake_reject_logs_the_feature_id(caplog):
+    bad_mag = feature(id_="ev-bad", mag="big")
+    no_updated = feature(id_="ev-no-updated")
+    del no_updated["properties"]["updated"]
+    with caplog.at_level("WARNING", logger="replay.parse"):
+        parse_quakes(quake_payload(feature(), bad_mag, no_updated))
+    assert [r.getMessage().split(" rejected")[0] for r in caplog.records] == [
+        "quake feature ev-bad",
+        "quake feature ev-no-updated",
+    ]
+
+
+def test_quake_reject_of_a_feature_without_id_logs_none(caplog):
+    no_id = feature()
+    del no_id["id"]
+    with caplog.at_level("WARNING", logger="replay.parse"):
+        parse_quakes(quake_payload(no_id))
+    assert [r.getMessage().split(" rejected")[0] for r in caplog.records] == ["quake feature None"]
+
+
 def test_quake_rejects_non_numeric_measure_and_missing_geometry():
     bad_mag = feature(id_="ev2", mag="big")
     no_geometry = feature(id_="ev3")

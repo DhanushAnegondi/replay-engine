@@ -1,0 +1,24 @@
+F.                                                                       [100%]
+=================================== FAILURES ===================================
+__ test_one_malformed_quake_feature_fails_the_day_and_keeps_the_published_day __
+
+db = <psycopg.Connection [IDLE] (host=localhost port=5433 user=postgres database=warehouse_test_570629) at 0x74545dc47110>
+store = <replay.raw.RawStore object at 0x74545dc46210>
+
+    def test_one_malformed_quake_feature_fails_the_day_and_keeps_the_published_day(db, store):
+        job = QuakeJob(store.root)
+        store.land("usgs", DS, QUAKES)
+        job.run(db, DS, "r1", 1)
+        published_hash = current_hash(db, "quake_event_hash", DS)
+        no_id = {"type": "Feature", "properties": {"updated": 1}, "geometry": {"coordinates": [1, 2, 3]}}
+        store.land("usgs", DS, collection(fixture_features()[0], no_id))
+    
+>       with pytest.raises(ValueError, match="1 of 68 features failed parsing"):
+E       Failed: DID NOT RAISE ValueError
+
+tests/integration/test_jobs.py:336: Failed
+------------------------------ Captured log call -------------------------------
+WARNING  replay.parse:parse.py:140 quake feature None rejected: KeyError('id')
+=========================== short test summary info ============================
+FAILED tests/integration/test_jobs.py::test_one_malformed_quake_feature_fails_the_day_and_keeps_the_published_day
+1 failed, 1 passed, 19 deselected in 0.46s

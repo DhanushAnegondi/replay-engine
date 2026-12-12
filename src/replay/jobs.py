@@ -330,6 +330,10 @@ class QuakeJob(PartitionJob):
             read += len(json.loads(payload)["features"])
             rejected += bad
             _stage_rows(conn, "quake_event", QUAKE_COLUMNS, ds, rows)
+        if rejected:
+            raise ValueError(
+                f"quakes {ds}: {rejected} of {read} features failed parsing: {[f.path for f in files]}"
+            )
         (written,) = conn.execute(f"select count(*) from ({LATEST_QUAKES}) s", {"ds": ds}).fetchone()
         shas = tuple(landed.sha256 for landed in files)
         return Staged(read, written, rejected, input_digest(list(shas)), shas)

@@ -1,0 +1,42 @@
+FF                                                                       [100%]
+=================================== FAILURES ===================================
+____________________ test_quake_reject_logs_the_feature_id _____________________
+
+caplog = <_pytest.logging.LogCaptureFixture object at 0x74c9b3391730>
+
+    def test_quake_reject_logs_the_feature_id(caplog):
+        bad_mag = feature(id_="ev-bad", mag="big")
+        no_updated = feature(id_="ev-no-updated")
+        del no_updated["properties"]["updated"]
+        with caplog.at_level("WARNING", logger="replay.parse"):
+            parse_quakes(quake_payload(feature(), bad_mag, no_updated))
+>       assert [r.getMessage().split(" rejected")[0] for r in caplog.records] == [
+            "quake feature ev-bad",
+            "quake feature ev-no-updated",
+        ]
+E       AssertionError: assert [] == ['quake featu...v-no-updated']
+E         
+E         Right contains 2 more items, first extra item: 'quake feature ev-bad'
+E         Use -v to get more diff
+
+tests/unit/test_parse.py:198: AssertionError
+_____________ test_quake_reject_of_a_feature_without_id_logs_none ______________
+
+caplog = <_pytest.logging.LogCaptureFixture object at 0x74c9b3369fa0>
+
+    def test_quake_reject_of_a_feature_without_id_logs_none(caplog):
+        no_id = feature()
+        del no_id["id"]
+        with caplog.at_level("WARNING", logger="replay.parse"):
+            parse_quakes(quake_payload(no_id))
+>       assert [r.getMessage().split(" rejected")[0] for r in caplog.records] == ["quake feature None"]
+E       AssertionError: assert [] == ['quake feature None']
+E         
+E         Right contains one more item: 'quake feature None'
+E         Use -v to get more diff
+
+tests/unit/test_parse.py:209: AssertionError
+=========================== short test summary info ============================
+FAILED tests/unit/test_parse.py::test_quake_reject_logs_the_feature_id - Asse...
+FAILED tests/unit/test_parse.py::test_quake_reject_of_a_feature_without_id_logs_none
+2 failed, 19 deselected in 0.06s

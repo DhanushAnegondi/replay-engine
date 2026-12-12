@@ -310,20 +310,51 @@ def test_a_second_writer_of_the_same_day_waits_on_the_lock(db, store, warehouse)
     ]
 
 
-def test_quake_run_log_counts_rejects_and_collapsed_duplicates(db, store):
+def test_quake_run_log_counts_collapsed_duplicates(db, store):
     features = fixture_features()
     revised = copy.deepcopy(features[1])
     revised["properties"]["updated"] += 1
-    no_id = {"type": "Feature", "properties": {"updated": 1}, "geometry": {"coordinates": [1, 2, 3]}}
     first = store.land("usgs", DS, QUAKES)
-    second = store.land("usgs", DS, collection(features[0], revised, no_id))
+    second = store.land("usgs", DS, collection(features[0], revised))
 
     QuakeJob(store.root).run(db, DS, "r1", 1)
 
-    assert run_log(db, "quake_events") == [("r1", "published", 69, 66, 1, 2)]
+    assert run_log(db, "quake_events") == [("r1", "published", 68, 66, 0, 2)]
     digest = hashlib.sha256("".join(sorted([first.sha256, second.sha256])).encode()).hexdigest()
     assert db.execute("select input_sha256 from ops.run_log").fetchone() == (digest,)
     assert db.execute("select count(*) from ops.alert").fetchone() == (0,)
+
+
+def test_one_malformed_quake_feature_fails_the_day_and_keeps_the_published_day(db, store):
+    job = QuakeJob(store.root)
+    store.land("usgs", DS, QUAKES)
+    job.run(db, DS, "r1", 1)
+    published_hash = current_hash(db, "quake_event_hash", DS)
+    no_id = {"type": "Feature", "properties": {"updated": 1}, "geometry": {"coordinates": [1, 2, 3]}}
+    store.land("usgs", DS, collection(fixture_features()[0], no_id))
+
+    with pytest.raises(ValueError, match="1 of 68 features failed parsing"):
+        job.run(db, DS, "r2", 1)
+
+    assert run_log(db, "quake_events") == [("r1", "published", 66, 66, 0, 0), ("r2", "failed", 0, 0, 0, 0)]
+    alerts = db.execute("select run_id, check_name, detail from ops.alert where run_id = 'r2'").fetchall()
+    assert [(run, name) for run, name, _ in alerts] == [("r2", "run_failed")]
+    assert "1 of 68" in alerts[0][2]
+    assert db.execute("select count(*) from core.quake_event where ds = %s", (DS,)).fetchone() == (66,)
+    assert current_hash(db, "quake_event_hash", DS) == published_hash
+
+
+def test_schema_drift_rejecting_every_feature_does_not_publish_an_empty_day(db, store):
+    drifted = copy.deepcopy(fixture_features()[:5])
+    for feature in drifted:
+        feature["properties"]["updatedAt"] = feature["properties"].pop("updated")
+    store.land("usgs", DS, collection(*drifted))
+
+    with pytest.raises(ValueError, match="5 of 5 features failed parsing"):
+        QuakeJob(store.root).run(db, DS, "r1", 1)
+
+    assert run_log(db, "quake_events") == [("r1", "failed", 0, 0, 0, 0)]
+    assert db.execute("select count(*) from core.quake_event where ds = %s", (DS,)).fetchone() == (0,)
 
 
 def test_an_empty_quake_day_publishes_and_only_raises_a_volume_alert(db, store):

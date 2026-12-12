@@ -1,9 +1,11 @@
 import hashlib
 import json
+import logging
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import NamedTuple
 
+log = logging.getLogger(__name__)
 EPOCH = datetime(1970, 1, 1)
 WEATHER_FIELDS = ("temperature_2m", "precipitation", "wind_speed_10m", "relative_humidity_2m")
 
@@ -133,8 +135,11 @@ def parse_quakes(payload):
     for feature in document["features"]:
         try:
             row = _quake(feature)
-        except (KeyError, TypeError, ValueError, ArithmeticError):
+        except (KeyError, TypeError, ValueError, ArithmeticError) as err:
             rejected += 1
+            log.warning(
+                "quake feature %s rejected: %r", feature.get("id") if isinstance(feature, dict) else None, err
+            )
             continue
         kept = newest.get(row.event_id)
         if kept is None or (row.updated_ms, row.row_sha256) > (kept.updated_ms, kept.row_sha256):
