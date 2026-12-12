@@ -47,5 +47,6 @@ jobs:
       - run: cp .env.example .env && echo "AIRFLOW_UID=$(id -u)" >> .env
       - run: make up
       - run: make test-spark
+      - run: make test-dags
       - if: failure()
         run: docker compose logs --tail=100

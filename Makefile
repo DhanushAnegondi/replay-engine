@@ -1,4 +1,4 @@
-.PHONY: up down logs check test-int test-spark
+.PHONY: up down logs check test-int test-spark test-dags
 
 -include .env
 
@@ -25,3 +25,6 @@ test-int:
 
 test-spark:
 	docker compose exec -T airflow-scheduler python -m pytest /opt/airflow/tests/spark -q
+
+test-dags:
+	docker compose exec -T airflow-scheduler python -m pytest /opt/airflow/tests/dags -q
