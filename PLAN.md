@@ -51,7 +51,10 @@ Governor (Fable) audits every handoff against this table; tracer (Haiku) keeps `
 | M4.2 | README, evidence, demo | `results-capturer` | `results-capture`, `technical-writing`, `show-me-your-work` | Sonnet | `fact-checker` (Neon) |
 | Gate | Final acceptance | `governor` | `verification-gate`, `agent-contract` | Fable | - |
 
-Fallback: if Neon or Sol is unavailable or out of quota, the same brief runs on Sonnet (review) or Opus (critical).
+Reviewers: Astra (`gpt-6.3-astra`, Codex) and Fable (`claude-fable-5-2`) are approved for any review or gate, alone
+or as a pair, in place of Sol or Neon.
+Fallback: if Neon, Sol, Astra or Fable is unavailable or out of quota, the same brief runs on Sonnet (review) or Opus
+(critical).
 
 ## Commit policy
 One commit per green unit (`type(scope): summary`). Push to `github.com/DhanushAnegondi/replay-engine` only after
