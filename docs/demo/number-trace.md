@@ -2,12 +2,12 @@
 
 Every number in README.md, traced to the file and line that holds it. Generated and checked by a script at the revision on the next line: each row's search text was found at the line shown, or the script failed. Counts of lines come from `wc -l`.
 
-Revision: 63217ab, 2026-12-12. The `docs/demo/transcript.md` rows and the screenshot row were re-checked on 2026-12-12 against the post-M5 recapture (demo run at 19854aa); each search text was found at its line.
+Revision: b702817, 2026-12-12. All rows re-checked by script at this revision. The `docs/demo/transcript.md` rows and the screenshot row were re-checked on 2026-12-12 against the post-M5 recapture (demo run at 19854aa); each search text was found at its line.
 
 | README | Source `file:line` | Search text |
 |---|---|---|
-| 186 rows | `docs/evidence/M3.1/04-replay.md:15` | 186 |
-| skipped (91 replay runs) | `docs/evidence/M3.1/04-replay.md:73` | skipped \|    91 |
+| 186 rows (M3.1 history) | `docs/evidence/M3.1/04-replay.md:15` | 186 |
+| skipped (91 replay runs, M3.1 history) | `docs/evidence/M3.1/04-replay.md:73` | skipped \|    91 |
 | 0.1 | `docs/evidence/M3.1/03-rerun.md:139` | temperature_2m + 0.1 |
 | 6 of 910 | `docs/evidence/M3.2/oracle.md:11` | 6 of 910 |
 | 3 of 91 | `docs/evidence/M3.2/oracle.md:22` | 3 of 91 |
@@ -56,19 +56,19 @@ Revision: 63217ab, 2026-12-12. The `docs/demo/transcript.md` rows and the screen
 | 1,185 s | `docs/evidence/M3.1/04-replay.md:11` | wall 1185s |
 | 3 input digests | `docs/evidence/M3.1/03-rerun.md:129` | core.quake_event    \|                         3 |
 | 4 services up and healthy | `ledger/governance.md:6` | 4 services Up (healthy) |
-| 14 failures (first row) | `docs/design.md:174` | Duplicate run of one |
-| 14 failures (last row) | `docs/design.md:187` | Mart before its inputs |
+| 14 failures (first row) | `docs/design.md:176` | Duplicate run of one |
+| 14 failures (last row) | `docs/design.md:190` | Mart before its inputs |
 | test_jobs.py:82 | `tests/integration/test_jobs.py:82` | def test_weather_rerun_three_times |
 | test_jobs.py:96 | `tests/integration/test_jobs.py:96` | def test_audit_failure_keeps |
 | test_jobs.py:120 | `tests/integration/test_jobs.py:120` | def test_a_corrupt_raw_file |
 | test_jobs.py:131 | `tests/integration/test_jobs.py:131` | def test_replay_reads_only |
-| test_jobs.py:153 | `tests/integration/test_jobs.py:153` | def test_landing_adopts |
-| test_jobs.py:240 | `tests/integration/test_jobs.py:240` | def test_quake_newer_revision_wins |
-| test_jobs.py:256 | `tests/integration/test_jobs.py:256` | def test_newer_then_older |
-| test_jobs.py:264 | `tests/integration/test_jobs.py:264` | def test_older_day_loaded_first |
-| test_jobs.py:275 | `tests/integration/test_jobs.py:275` | def test_a_second_writer |
-| test_jobs.py:309 | `tests/integration/test_jobs.py:309` | def test_an_empty_quake_day |
-| test_jobs.py:318 | `tests/integration/test_jobs.py:318` | def test_marts_publish_both |
+| test_jobs.py:153 | `tests/integration/test_jobs.py:202` | def test_landing_adopts |
+| test_jobs.py:240 | `tests/integration/test_jobs.py:324` | def test_quake_newer_revision_wins |
+| test_jobs.py:256 | `tests/integration/test_jobs.py:340` | def test_newer_then_older |
+| test_jobs.py:264 | `tests/integration/test_jobs.py:348` | def test_older_day_loaded_first |
+| test_jobs.py:275 | `tests/integration/test_jobs.py:359` | def test_a_second_writer |
+| test_jobs.py:309 | `tests/integration/test_jobs.py:469` | def test_an_empty_quake_day |
+| test_jobs.py:318 | `tests/integration/test_jobs.py:478` | def test_marts_publish_both |
 | test_drills.py:108 | `tests/integration/test_drills.py:108` | def test_a_load_that_dies |
 | test_drills.py:139 | `tests/integration/test_drills.py:139` | def test_rerunning_only_the_unfinished_day |
 | test_drills.py:173 | `tests/integration/test_drills.py:173` | def test_an_empty_weather_day |
@@ -83,32 +83,32 @@ Revision: 63217ab, 2026-12-12. The `docs/demo/transcript.md` rows and the screen
 | 4 failed (R17 round) | `ledger/handoffs/M2.md:7` | R17 round 4 failed |
 | 3 mutants | `ledger/handoffs/M2.md:60` | publish outside txn, unlock removed, audit guard disabled |
 | L-016 | `ledger/lessons.md:22` | L-016 |
-| 240 deletes + 240 inserts | `docs/design.md:96` | 240 deletes + 240 inserts |
-| 1,095 partitions | `docs/design.md:97` | 1,095 partitions |
-| about 1M rows, 5 s | `docs/design.md:99` | ~1M rows or the publish transaction exceeds 5 s |
+| 240 deletes + 240 inserts | `docs/design.md:98` | 240 deletes + 240 inserts |
+| 1,095 partitions | `docs/design.md:99` | 1,095 partitions |
+| about 1M rows, 5 s | `docs/design.md:101` | ~1M rows or the publish transaction exceeds 5 s |
 | 9.5 s a day | `ledger/STATE.md:10` | 9.5 s cold/day |
-| about 15 min (estimate) | `docs/design.md:218` | about 15 min |
-| about 2 MB | `docs/design.md:209` | ~2 MB |
-| 10,000 calls a day | `docs/design.md:219` | 10,000 calls/day |
-| 91 weather calls | `docs/design.md:211` | 91 \| - \| 91 |
-| 0 0 * * * | `docs/design.md:103` | 0 0 * * * |
-| about 5 days (ERA5 lag) | `docs/design.md:200` | about 5 days (unverified) |
-| [-90, 60] | `docs/design.md:157` | [-90, 60] |
-| [-2, 10] | `docs/design.md:159` | [-2, 10] |
-| 5 = 1 backfill + 3 reruns + 1 replay | `docs/design.md:146` | 5 = 1 backfill + 3 reruns + 1 raw replay |
+| about 15 min (estimate) | `docs/design.md:221` | about 15 min |
+| about 2 MB | `docs/design.md:212` | ~2 MB |
+| 10,000 calls a day | `docs/design.md:222` | 10,000 calls/day |
+| 91 weather calls | `docs/design.md:214` | 91 \| - \| 91 |
+| 0 0 * * * | `docs/design.md:105` | 0 0 * * * |
+| about 5 days (ERA5 lag) | `docs/design.md:203` | about 5 days (unverified) |
+| [-90, 60] | `docs/design.md:159` | [-90, 60] |
+| [-2, 10] | `docs/design.md:161` | [-2, 10] |
+| 5 = 1 backfill + 3 reruns + 1 replay | `docs/design.md:148` | 5 = 1 backfill + 3 reruns + 1 raw replay |
 | 15 s poll | `scripts/backfill.py:17` | POLL_SECONDS = 15 |
-| 120 min timeout | `scripts/backfill.py:128` | default=120 |
+| 120 min timeout | `scripts/backfill.py:127` | default=120 |
 | exit 1 | `scripts/backfill.py:143` | return 1 |
 | exit 2 | `scripts/backfill.py:159` | return 2 |
 | exit 3 | `scripts/backfill.py:27` | SystemExit(3) |
-| 78 passed | `docs/demo/test-output.md:10` | 78 passed |
-| 83 passed | `docs/demo/test-output.md:16` | 83 passed |
-| 11 passed | `docs/demo/test-output.md:20` | 11 passed |
-| 3 passed | `docs/demo/test-output.md:29` | 3 passed |
-| 0.98 s | `docs/demo/test-output.md:10` | 0.98s |
-| 7.05 s | `docs/demo/test-output.md:16` | 7.05s |
-| 2.51 s | `docs/demo/test-output.md:20` | 2.51s |
-| 13.20 s | `docs/demo/test-output.md:29` | 13.20s |
+| 90 passed | `docs/demo/test-output.md:10` | 90 passed |
+| 100 passed | `docs/demo/test-output.md:16` | 100 passed |
+| 15 passed | `docs/demo/test-output.md:21` | 15 passed |
+| 5 passed | `docs/demo/test-output.md:32` | 5 passed |
+| 0.54 s | `docs/demo/test-output.md:10` | 0.54s |
+| 8.46 s | `docs/demo/test-output.md:16` | 8.46s |
+| 2.25 s | `docs/demo/test-output.md:21` | 2.25s |
+| 12.26 s | `docs/demo/test-output.md:32` | 12.26s |
 | 17.12 | `docker-compose.yml:33` | postgres:17.12 |
 | 3.4.1 | `docker-compose.yml:3` | airflow:3.4.1 |
 | 4.3 (PySpark) | `docs/figures/stack.html:226` | PySpark 4.3 |
@@ -116,26 +116,26 @@ Revision: 63217ab, 2026-12-12. The `docs/demo/transcript.md` rows and the screen
 | L-001 | `ledger/lessons.md:6` | L-001 |
 | PLAN item 4 drills | `PLAN.md:21` | killed backfill resumes only unfinished days |
 | 10 cities | `PLAN.md:12` | 10 cities |
-| 366 lines | ``wc -l src/replay/jobs.py`` | 366 |
-| 70 lines | ``wc -l src/replay/raw.py`` | 70 |
-| 71 lines | ``wc -l src/replay/sources.py`` | 71 |
-| 142 lines | ``wc -l src/replay/parse.py`` | 142 |
+| 402 lines | ``wc -l src/replay/jobs.py`` | 402 |
+| 73 lines | ``wc -l src/replay/raw.py`` | 73 |
+| 72 lines | ``wc -l src/replay/sources.py`` | 72 |
+| 147 lines | ``wc -l src/replay/parse.py`` | 147 |
 | 47 lines | ``wc -l src/replay/plan.py`` | 47 |
-| 92 lines | ``wc -l src/replay/spark_marts.py`` | 92 |
+| 93 lines | ``wc -l src/replay/spark_marts.py`` | 93 |
 | 24 lines | ``wc -l src/replay/db.py`` | 24 |
 | 48 lines | ``wc -l src/replay/migrate.py`` | 48 |
 | 27 lines | ``wc -l src/replay/config.py`` | 27 |
 | 153 lines | ``wc -l src/obskit/core.py`` | 153 |
 | 26 lines | ``wc -l src/dqkit/__init__.py`` | 26 |
-| 47 lines | ``wc -l dags/weather_hourly.py`` | 47 |
-| 47 lines | ``wc -l dags/quake_events.py`` | 47 |
+| 50 lines | ``wc -l dags/weather_hourly.py`` | 50 |
+| 50 lines | ``wc -l dags/quake_events.py`` | 50 |
 | 38 lines | ``wc -l dags/daily_marts.py`` | 38 |
 | 172 lines | ``wc -l scripts/backfill.py`` | 172 |
 | 5 lines | ``wc -l sql/migrations/002_applied_file.sql`` | 5 |
 | 8 sent back | `ledger/governance.md:6,7,8,9,10,11,12,13` | \| SEND-BACK \| |
-| 175 tests | `docs/demo/test-output.md:10,16,21,32` | 78 + 83 + 11 + 3 = 175 |
+| 210 tests | `README.md:489` | 210 tests (90 + 100 + 15 + 5) |
 | 3 Dag Runs (filtered), land and load green | `docs/img/airflow-weather-hourly-runs.png, docs/img/airflow-daily-marts-runs.png` | read from the screenshots (opened and checked) |
-| 2026-12-11 22:53 (0868f14) | `git show -s --format=%ad 0868f14` | 2026-12-11 22:53 |
-| 2026-12-11 22:55 (464e3c1) | `git show -s --format=%ad 464e3c1` | 2026-12-11 22:55 |
+| 2026-12-11 22:53 (0868f14) | `git show -s --date=format:'%Y-%m-%d %H:%M' --format=%ad 0868f14` | 2026-12-11 22:53 |
+| 2026-12-11 22:55 (464e3c1) | `git show -s --date=format:'%Y-%m-%d %H:%M' --format=%ad 464e3c1` | 2026-12-11 22:55 |
 | 23 commit hashes in README | `git cat-file -e <hash>` | all exist |
 CC BY 4.0, non-commercial, public domain (USGS): stated in the M4.2 brief, not in a repo file; unverified here.

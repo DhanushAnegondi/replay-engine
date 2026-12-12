@@ -115,7 +115,7 @@ are off the default network: its one-shot services `warehouse-migrate` and `airf
 and `warehouse-migrate` exits 1 (D7a). Run `backfill.py --replay` (all four steps in D7a, one at a time), then
 restore in reverse: connect each to `replay-engine_default` with its alias, disconnect `replay_offline_net`, `docker
 network rm replay_offline_net`, restart the scheduler and dag-processor. Expected: `7 success, 0 failed []` per
-step, snapshot hashes and `raw.landed_file` count (186) unchanged.
+step, snapshot hashes and `raw.landed_file` count unchanged (whatever the before count is; 280 after M5 D7b).
 
 ## Raw backup
 Raw is not in git. Back up `data/raw` together with `pg_dump -t raw.landed_file` (`00-audit-plan.md`, T7). A restored
