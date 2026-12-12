@@ -43,3 +43,6 @@ completed) against the real metadata DB, closing PLAN result 4; (2) the flagged 
 (live run started by unpause, L-008; pointless retries on replay with a missing file), each reviewed; (3) a live
 drill where only a failed day reruns under --reprocess failed, hashes unchanged, DAGs paused; (4) docs, governor gate,
 push, green CI.
+- 2026-12-12 M6 CLOSED: T1 reprocess-selection test (07c9c13), T2 re-pause (b76bbc7), T3 no-retry on missing/corrupt
+  raw (f8b8f59), drill D PASS (4b176a1), governor ACCEPT WITH CONDITIONS (83b7ded), conditions closed (7c5f3d1,
+  d0ead44), CI 48942988410 green with dags 26. Suites 94/100/26/5 = 225. PLAN results all MET. DAGs paused.

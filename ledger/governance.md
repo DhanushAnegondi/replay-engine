@@ -309,3 +309,8 @@ from the handoffs.
 - Format: tests/dags/test_reprocess_selection.py was not ruff-formatted (CI would fail); formatted by the lead.
 - The drill's "2 distinct hashes" on core.quake_event 2024-02-23 is the M5 D7b tombstone refetch (new input), noted
   in the drill file with the partition_hash rows.
+- V2 closed: fact-checker re-run at 7c5f3d1 found 4 wording errors (unpause gating wording, exit 3 cause, drill
+  count 51->60 and `1f`, list-runs filter) plus one stale exit-3 line; all fixed in d0ead44.
+- Last condition closed: CI run 48942988410 on 7c5f3d1 (https://github.com/DhanushAnegondi/replay-engine/actions/runs/48942988410) green: ruff clean, 81 files formatted, unit+integration
+  194 passed, spark 5 passed, dags 26 passed (the Airflow reprocess-selection test ran against CI's fresh metadata DB).
+  PLAN result 4 MET. M6 closed.
