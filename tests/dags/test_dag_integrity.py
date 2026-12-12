@@ -48,3 +48,8 @@ def test_load_runs_after_a_skipped_land(dagbag, dag_id):
     load = dagbag.get_dag(dag_id).get_task("load")
     assert load.upstream_task_ids == {"land"}
     assert load.trigger_rule == "none_failed"
+
+
+@pytest.mark.parametrize("dag_id", ["weather_hourly", "quake_events"])
+def test_land_refetches_only_when_asked(dagbag, dag_id):
+    assert dagbag.get_dag(dag_id).params["refetch"] is False

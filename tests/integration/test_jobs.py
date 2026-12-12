@@ -167,6 +167,61 @@ def test_quake_refetch_lands_a_second_file_for_the_day(db, store, monkeypatch):
     assert len(land_quakes(store, DS, refetch=True)) == 2
 
 
+def weather_with_null_temperatures():
+    items = json.loads(WEATHER)
+    for item in items:
+        item["hourly"]["temperature_2m"] = [None] * len(item["hourly"]["time"])
+    return json.dumps(items).encode()
+
+
+def weather_inputs(conn):
+    return conn.execute(
+        "select run_id, status, input_sha256 from ops.run_log"
+        " where dag_id = 'weather_hourly' order by logged_at"
+    ).fetchall()
+
+
+def test_weather_refetch_recovers_a_day_landed_with_nulls(db, store, monkeypatch):
+    monkeypatch.setattr(sources, "fetch_weather", lambda ds, cities: weather_with_null_temperatures())
+    land_weather(store, DS)
+    job = WeatherJob(store.root)
+    with pytest.raises(AuditFailed, match="not_null=240"):
+        job.run(db, DS, "nulls", 1)
+    assert core_weather(db) == []
+
+    monkeypatch.setattr(sources, "fetch_weather", lambda ds, cities: WEATHER)
+    assert len(land_weather(store, DS)) == 1
+    assert len(land_weather(store, DS, refetch=True)) == 2
+    job.run(db, DS, "refetched", 1)
+    job.run(db, DS, "rerun", 1)
+
+    good = hashlib.sha256(WEATHER).hexdigest()
+    nulls = hashlib.sha256(weather_with_null_temperatures()).hexdigest()
+    assert len(core_weather(db)) == 240
+    assert weather_inputs(db) == [
+        ("nulls", "audit_failed", nulls),
+        ("refetched", "published", good),
+        ("rerun", "published", good),
+    ]
+    hashes = logged_hashes(db, "core.weather_hourly", DS)
+    assert len(hashes) == 2 and hashes[0] == hashes[1]
+
+
+def test_weather_refetch_of_identical_bytes_lands_nothing_and_keeps_the_hash(db, store, monkeypatch):
+    monkeypatch.setattr(sources, "fetch_weather", lambda ds, cities: WEATHER)
+    land_weather(store, DS)
+    job = WeatherJob(store.root)
+    job.run(db, DS, "first", 1)
+    landed = db.execute("select sha256, landed_at from raw.landed_file").fetchall()
+
+    land_weather(store, DS, refetch=True)
+    job.run(db, DS, "refetched", 1)
+
+    assert db.execute("select sha256, landed_at from raw.landed_file").fetchall() == landed
+    hashes = logged_hashes(db, "core.weather_hourly", DS)
+    assert len(hashes) == 2 and hashes[0] == hashes[1]
+
+
 def land_an_event_moved_to_the_next_day(store):
     older = fixture_features()[0]
     newer = copy.deepcopy(older)

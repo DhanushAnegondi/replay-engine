@@ -56,10 +56,16 @@ def main() -> int:
     parser.add_argument("--to", dest="end", required=True, type=date.fromisoformat)
     parser.add_argument("--reprocess", choices=["none", "failed", "completed"], default="none")
     parser.add_argument("--replay", action="store_true", help="skip land; load reads landed raw files only")
+    parser.add_argument(
+        "--refetch", action="store_true", help="land calls the API again; new bytes land beside the old"
+    )
     parser.add_argument("--max-active-runs", type=int, default=4)
     parser.add_argument("--no-downstream", action="store_true")
     parser.add_argument("--timeout-minutes", type=int, default=120)
     args = parser.parse_args()
+    if args.refetch and args.replay:
+        parser.error("--refetch calls the API, --replay must not")
+    conf = {key: True for key in ("replay", "refetch") if getattr(args, key)}
 
     steps = plan(args.dag, args.start, args.end)
     for step in steps[:1] if args.no_downstream else steps:
@@ -69,8 +75,8 @@ def main() -> int:
             "--from-date", step.start.isoformat(), "--to-date", step.end.isoformat(),
             "--reprocess-behavior", args.reprocess, "--max-active-runs", str(args.max_active_runs),
         ]  # fmt: skip
-        if args.replay:
-            command += ["--dag-run-conf", json.dumps({"replay": True})]
+        if conf:
+            command += ["--dag-run-conf", json.dumps(conf)]
         airflow(*command)
         states = wait(step, args.timeout_minutes * 60)
         label = f"{step.dag_id} {step.start}..{step.end}"

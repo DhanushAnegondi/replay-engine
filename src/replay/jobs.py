@@ -49,6 +49,14 @@ WEATHER_DAILY_COLUMNS = (
 )
 QUAKE_DAILY_COLUMNS = ("ds", "events", "reviewed_events", "max_magnitude")
 
+LATEST_WEATHER_FILE = """
+    select source, ds, sha256, path, bytes_gz
+    from raw.landed_file
+    where source = 'open_meteo' and ds = %s
+    order by landed_at desc, sha256 collate "C" desc
+    limit 1
+"""
+
 LATEST_QUAKES = """
     select distinct on (event_id)
         event_id, updated_ms, origin_ts_utc, magnitude, mag_type, place,
@@ -135,9 +143,9 @@ def _land(
     return store.files(source, ds)
 
 
-def land_weather(store: RawStore, ds: date) -> list[LandedFile]:
+def land_weather(store: RawStore, ds: date, refetch: bool = False) -> list[LandedFile]:
     cities = store.conn.execute("select latitude, longitude from core.city order by city_id").fetchall()
-    return _land(store, "open_meteo", ds, lambda: sources.fetch_weather(ds, cities), refetch=False)
+    return _land(store, "open_meteo", ds, lambda: sources.fetch_weather(ds, cities), refetch)
 
 
 def land_quakes(store: RawStore, ds: date, refetch: bool = False) -> list[LandedFile]:
@@ -270,15 +278,15 @@ class WeatherJob(PartitionJob):
         return [(1, day_key(ds))]
 
     def stage(self, conn, ds):
-        store = RawStore(self.raw_root, conn)
-        files = store.files("open_meteo", ds)
-        if len(files) != 1:
-            raise RuntimeError(f"weather {ds}: expected one landed file, found {len(files)}")
+        latest = conn.execute(LATEST_WEATHER_FILE, (ds,)).fetchone()
+        if latest is None:
+            raise RuntimeError(f"weather {ds}: no landed file")
+        landed = LandedFile(*latest)
         city_ids = [city_id for (city_id,) in conn.execute("select city_id from core.city order by city_id")]
-        rows, rejected = parse_weather(store.read(files[0]), city_ids)
+        rows, rejected = parse_weather(RawStore(self.raw_root, conn).read(landed), city_ids)
         conn.execute("delete from stage.weather_hourly where ds = %s", (ds,))
         _stage_rows(conn, "weather_hourly", WEATHER_COLUMNS, ds, rows)
-        return Staged(len(rows) + rejected, len(rows), rejected, files[0].sha256)
+        return Staged(len(rows) + rejected, len(rows), rejected, landed.sha256)
 
     def publish(self, conn, ds, staged):
         _replace_day(conn, "core.weather_hourly", WEATHER_COLUMNS, ds)

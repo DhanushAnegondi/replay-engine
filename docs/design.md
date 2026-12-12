@@ -236,3 +236,13 @@ start (~10-20 s, inferred) dominates `daily_marts`: 91 days / 2 parallel x ~20 s
 Ruling R16 (lead, after revision): a quake partition depends on every landed quake file (global lock, rehash of
 touched days), so `quake_event` rows in `ops.partition_hash` record `input_sha256` = sha256 of the sorted shas of
 ALL landed USGS files. A replay of the same file set then never logs a mismatch; a real revision changes the input.
+
+
+Ruling R18 (lead): a weather day landed while ERA5 still had nulls is recovered by an explicit refetch
+(`land_weather(..., refetch=True)`, DAG param `refetch`, `backfill.py --refetch`). Raw stays append-only and
+content-addressed: every version is kept. Load reads the most recently landed weather file of the day
+(`landed_at desc`, `sha256 collate "C" desc` as tie-break) and its sha256 stays the input digest, so a replay of
+the same raw set publishes the same hash, and a refetch that returns identical bytes lands nothing new.
+`landed_at` is set once at landing and only orders versions; it never filters data. Limit: if `raw.landed_file`
+is lost and rebuilt by `adopt` from disk, `landed_at` follows file-name order, so a day with two weather files
+then picks by name, not by landing order. Lifts with a landing sequence kept on disk, not only in the table.

@@ -20,7 +20,7 @@ from replay.raw import RawStore
         "retry_delay": timedelta(minutes=1),
         "on_failure_callback": task_failure_alert,
     },
-    params={"replay": Param(False, type="boolean")},
+    params={"replay": Param(False, type="boolean"), "refetch": Param(False, type="boolean")},
 )
 def quake_events():
     @task
@@ -29,7 +29,7 @@ def quake_events():
             raise AirflowSkipException("replay: load reads the landed raw files only")
         settings = Settings.from_env()
         with connect(settings.warehouse_dsn) as conn:
-            land_quakes(RawStore(settings.raw_path, conn), data_interval_start.date())
+            land_quakes(RawStore(settings.raw_path, conn), data_interval_start.date(), params["refetch"])
 
     @task(trigger_rule="none_failed")
     def load(data_interval_start=None, run_id=None, ti=None):

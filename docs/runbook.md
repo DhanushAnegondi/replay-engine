@@ -43,6 +43,20 @@ uv run python scripts/backfill.py --dag weather_hourly --from <d1> --to <d2> --r
 new core has not applied yet, and partition hashes are filed under the wrong input. A replay from raw brings back
 anything erased from core but not from raw.
 
+## Refetch (recover a day landed before the source was complete)
+A weather day landed while ERA5 still had gaps carries nulls, and every load of it fails audit
+(`ops.alert`: `stage.weather_hourly:not_null=240`) while core keeps its prior state. Once the archive has the day:
+```
+uv run python scripts/backfill.py --dag weather_hourly --from <d1> --to <d2> --refetch --reprocess failed --max-active-runs 2
+```
+`land` calls the API again and lands the answer beside the old file; raw is append-only and nothing is deleted.
+Load reads the most recently landed weather file of the day (`raw.landed_file.landed_at`, then sha256). Bytes
+identical to a landed file land nothing, so the day stays as it was. Before: `select ds, sha256, landed_at from
+raw.landed_file where source = 'open_meteo' and ds between '<d1>' and '<d2>'`. After: each day's last
+`ops.run_log` row is `published` with `input_sha256` = the newest file's sha256, and a later plain rerun logs
+the same hash. For quakes `--refetch` lands the current USGS answer as one more file; load merges all (R16).
+`--refetch` with `--replay` is refused (exit 2).
+
 ## Resume after a crash
 If the scheduler dies mid-backfill, `backfill.py` exits 3. Bring the stack back:
 ```
