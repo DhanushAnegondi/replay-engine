@@ -45,7 +45,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: cp .env.example .env && echo "AIRFLOW_UID=$(id -u)" >> .env
-      - run: docker compose up -d --build --wait
+      - run: make up
       - run: make test-spark
       - if: failure()
         run: docker compose logs --tail=100

@@ -1,6 +1,7 @@
 import gzip
 import hashlib
 import os
+import tempfile
 import zlib
 from dataclasses import dataclass
 from datetime import date
@@ -31,8 +32,9 @@ class RawStore:
         path = self.root / relative
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_name(path.name + ".tmp")
-            tmp.write_bytes(gzip.compress(payload, mtime=0))
+            fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
+            with os.fdopen(fd, "wb") as out:
+                out.write(gzip.compress(payload, mtime=0))
             os.replace(tmp, path)
         landed = LandedFile(source, ds, digest, relative, path.stat().st_size)
         self.conn.execute(

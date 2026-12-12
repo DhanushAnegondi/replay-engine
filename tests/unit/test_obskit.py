@@ -89,15 +89,17 @@ def test_webhook_failure_is_logged_not_raised(caplog):
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
     with caplog.at_level(logging.ERROR, logger="obskit"):
-        WebhookSink("http://hook", client).send(Alert("w", DS, "r", "c", 1, "d"))
-    assert "http://hook" in caplog.text
+        WebhookSink("http://hook/services/SECRET-TOKEN", client).send(Alert("w", DS, "r", "c", 1, "d"))
+    assert "ConnectTimeout" in caplog.text
+    assert "SECRET-TOKEN" not in caplog.text
 
 
 def test_webhook_http_error_status_is_logged_not_raised(caplog):
     client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500)))
     with caplog.at_level(logging.ERROR, logger="obskit"):
-        WebhookSink("http://hook", client).send(Alert("w", DS, "r", "c", 1, "d"))
+        WebhookSink("http://hook/services/SECRET-TOKEN", client).send(Alert("w", DS, "r", "c", 1, "d"))
     assert "500" in caplog.text
+    assert "SECRET-TOKEN" not in caplog.text
 
 
 def test_sinks_from_env_adds_webhook_only_when_url_set(monkeypatch):

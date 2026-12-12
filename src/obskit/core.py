@@ -70,8 +70,10 @@ class WebhookSink:
         payload = {**asdict(alert), "ds": alert.ds.isoformat()}
         try:
             self.client.post(self.url, json=payload).raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            log.error("webhook failed: HTTP %s", exc.response.status_code)
         except httpx.HTTPError as exc:
-            log.error("webhook %s failed: %s", self.url, exc)
+            log.error("webhook failed: %s", type(exc).__name__)
 
 
 def connect_from_env() -> psycopg.Connection:
