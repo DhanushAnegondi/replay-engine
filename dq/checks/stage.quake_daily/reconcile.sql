@@ -1,14 +1,31 @@
--- why: the daily mart's event count must equal the quakes in locked core for ds; a zero-event day has no mart row
-with core_day as (
-    select count(*) as events
+-- why: the daily mart must equal the day recomputed from locked core; a zero-event day has no mart row
+with expected as (
+    select
+        ds,
+        count(*)::integer as events,
+        count(*) filter (where status = 'reviewed')::integer as reviewed_events,
+        max(magnitude) as max_magnitude
     from core.quake_event
     where ds = %(ds)s
+    group by ds
 ),
-mart_day as (
-    select coalesce(sum(events), 0) as events
+actual as (
+    select ds, events, reviewed_events, max_magnitude
     from stage.quake_daily
     where ds = %(ds)s
+),
+only_in_mart as (
+    select ds, events, reviewed_events, max_magnitude from actual
+    except all
+    select ds, events, reviewed_events, max_magnitude from expected
+),
+only_in_core as (
+    select ds, events, reviewed_events, max_magnitude from expected
+    except all
+    select ds, events, reviewed_events, max_magnitude from actual
 )
-select 'events' as rule, m.events as found, c.events as expected
-from mart_day m, core_day c
-where m.events <> c.events
+select 'mart_only' as side, ds, events, reviewed_events, max_magnitude
+from only_in_mart
+union all
+select 'core_only', ds, events, reviewed_events, max_magnitude
+from only_in_core

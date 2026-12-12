@@ -54,6 +54,15 @@ def load_core_weather(conn, ds=DS):
     )
 
 
+def load_core_temps(conn, city_id, temps, ds=DS):
+    for hour, temp in enumerate(temps):
+        conn.execute(
+            "insert into core.weather_hourly (city_id, ts_utc, temperature_2m, precipitation, wind_speed_10m,"
+            " relative_humidity_2m) values (%s, %s::date + make_interval(hours => %s), %s, 0, 5, 50)",
+            (city_id, ds, hour, temp),
+        )
+
+
 def load_stage_weather_daily(conn, ds=DS):
     conn.execute(
         "insert into stage.weather_daily"
@@ -68,7 +77,7 @@ def load_core_quakes(conn, n, ds=DS):
             "insert into core.quake_event (event_id, updated_ms, origin_ts_utc, magnitude, mag_type,"
             " latitude, longitude, depth_km, status, row_sha256)"
             " values (%s, 1, %s, 4.5, 'ml', 10, 20, 5, 'reviewed', '\\x00')",
-            (f"q{i}", f"{ds} 12:00"),
+            (f"{ds}:{i}", f"{ds} 12:00"),
         )
 
 
@@ -88,6 +97,13 @@ def test_run_checks_runs_sorted_files_and_caps_sample(conn, tmp_path):
 def test_run_checks_unknown_table_raises(conn):
     with pytest.raises(FileNotFoundError):
         run_checks(conn, "stage.nope", DS)
+
+
+def test_run_checks_folder_without_sql_files_raises(conn, tmp_path):
+    (tmp_path / "stage.weather_hourly").mkdir()
+    (tmp_path / "stage.weather_hourly" / "notes.txt").write_text("not a check")
+    with pytest.raises(FileNotFoundError, match="no checks"):
+        run_checks(conn, "stage.weather_hourly", DS, checks_path=tmp_path)
 
 
 def test_dq_checks_path_env_is_honoured(conn, tmp_path, monkeypatch):
@@ -111,6 +127,15 @@ def test_weather_completeness_missing_hour_flags_city_and_total(conn):
     load_weather_day(conn)
     conn.execute("delete from stage.weather_hourly where city_id = 3 and ts_utc = '2024-01-01 05:00'")
     assert counts(conn, "stage.weather_hourly") == {"completeness": 2}
+
+
+def test_weather_completeness_expected_rows_follow_core_city_count(conn):
+    load_weather_day(conn)
+    conn.execute("insert into core.city values (11, 'Test', 'XX', 0, 0)")
+    try:
+        assert counts(conn, "stage.weather_hourly") == {"completeness": 2}
+    finally:
+        conn.rollback()
 
 
 def test_weather_completeness_row_on_next_day_flags_total_and_stray(conn):
@@ -230,18 +255,53 @@ def test_weather_daily_reconcile_empty_day_passes(conn):
     assert run_checks(conn, "stage.weather_daily", DS) == []
 
 
-def test_weather_daily_reconcile_missing_city_flags_rows_and_precip(conn):
+def test_weather_daily_reconcile_missing_mart_row_flags_the_row(conn):
     load_core_weather(conn)
     load_stage_weather_daily(conn)
     conn.execute("delete from stage.weather_daily where city_id = 10")
-    assert counts(conn, "stage.weather_daily") == {"reconcile": 2}
+    assert counts(conn, "stage.weather_daily") == {"reconcile": 1}
 
 
-def test_weather_daily_reconcile_precip_drift_flags_one_row(conn):
+def test_weather_daily_reconcile_precip_drift_flags_both_versions_of_the_row(conn):
     load_core_weather(conn)
     load_stage_weather_daily(conn)
     conn.execute("update stage.weather_daily set precip_sum = precip_sum + 0.1 where city_id = 1")
+    assert counts(conn, "stage.weather_daily") == {"reconcile": 2}
+
+
+def test_weather_daily_reconcile_wrong_temp_max_is_caught(conn):
+    load_core_weather(conn)
+    load_stage_weather_daily(conn)
+    conn.execute("update stage.weather_daily set temp_max = 11.0 where city_id = 2")
+    assert counts(conn, "stage.weather_daily") == {"reconcile": 2}
+
+
+def test_weather_daily_reconcile_duplicated_mart_row_is_caught(conn):
+    load_core_weather(conn)
+    load_stage_weather_daily(conn)
+    conn.execute("insert into stage.weather_daily select * from stage.weather_daily where city_id = 4")
     assert counts(conn, "stage.weather_daily") == {"reconcile": 1}
+
+
+def test_weather_daily_reconcile_null_city_row_is_caught(conn):
+    load_core_weather(conn)
+    load_stage_weather_daily(conn)
+    conn.execute("insert into stage.weather_daily values (%s, null, 1, 10, 10, 10, 0, 5)", (DS,))
+    assert counts(conn, "stage.weather_daily") == {"reconcile": 1}
+
+
+def test_weather_daily_reconcile_stage_row_for_a_day_without_core_is_caught(conn):
+    load_stage_weather_daily(conn)
+    assert counts(conn, "stage.weather_daily") == {"reconcile": 10}
+
+
+def test_weather_daily_reconcile_matches_spark_rounding_and_counts(conn):
+    load_core_temps(conn, 1, ["0.1", "0.1", "0.1", "0.2"])
+    conn.execute(
+        "insert into stage.weather_daily values (%s, 1, 4, 0.1, 0.2, 0.13, 0.0, 5.0)",
+        (DS,),
+    )
+    assert run_checks(conn, "stage.weather_daily", DS) == []
 
 
 def test_weather_daily_reconcile_ignores_other_ds(conn):
@@ -261,12 +321,42 @@ def test_quake_daily_reconcile_zero_event_day_passes(conn):
     assert run_checks(conn, "stage.quake_daily", DS) == []
 
 
-def test_quake_daily_reconcile_events_off_by_one_flags_one_row(conn):
+def test_quake_daily_reconcile_events_off_by_one_flags_both_versions(conn):
     load_core_quakes(conn, 3)
     conn.execute("insert into stage.quake_daily values (%s, 4, 3, 4.5)", (DS,))
-    assert counts(conn, "stage.quake_daily") == {"reconcile": 1}
+    assert counts(conn, "stage.quake_daily") == {"reconcile": 2}
 
 
-def test_quake_daily_reconcile_stage_row_without_core_events_flags_one_row(conn):
+def test_quake_daily_reconcile_zero_event_day_with_bogus_mart_row_is_caught(conn):
     conn.execute("insert into stage.quake_daily values (%s, 2, 0, 4.5)", (DS,))
     assert counts(conn, "stage.quake_daily") == {"reconcile": 1}
+
+
+def test_quake_daily_reconcile_missing_mart_row_is_caught(conn):
+    load_core_quakes(conn, 3)
+    assert counts(conn, "stage.quake_daily") == {"reconcile": 1}
+
+
+def test_quake_daily_reconcile_duplicated_mart_row_is_caught(conn):
+    load_core_quakes(conn, 3)
+    conn.execute("insert into stage.quake_daily values (%s, 3, 3, 4.5), (%s, 3, 3, 4.5)", (DS, DS))
+    assert counts(conn, "stage.quake_daily") == {"reconcile": 1}
+
+
+def test_quake_daily_reconcile_counts_reviewed_and_max_magnitude(conn):
+    load_core_quakes(conn, 3)
+    conn.execute("update core.quake_event set status = 'automatic' where event_id = %s", (f"{DS}:0",))
+    conn.execute("update core.quake_event set magnitude = 7.25 where event_id = %s", (f"{DS}:1",))
+    conn.execute("insert into stage.quake_daily values (%s, 3, 2, 7.25)", (DS,))
+    assert run_checks(conn, "stage.quake_daily", DS) == []
+    conn.execute("update stage.quake_daily set reviewed_events = 3")
+    assert counts(conn, "stage.quake_daily") == {"reconcile": 2}
+    conn.execute("update stage.quake_daily set reviewed_events = 2, max_magnitude = 4.5")
+    assert counts(conn, "stage.quake_daily") == {"reconcile": 2}
+
+
+def test_quake_daily_reconcile_ignores_other_ds(conn):
+    load_core_quakes(conn, 3)
+    conn.execute("insert into stage.quake_daily values (%s, 3, 3, 4.5)", (DS,))
+    load_core_quakes(conn, 2, OTHER_DS)
+    assert run_checks(conn, "stage.quake_daily", DS) == []

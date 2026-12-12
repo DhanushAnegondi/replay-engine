@@ -1,18 +1,35 @@
--- why: the daily mart must hold one row per city in locked core for ds and the same total precipitation
-with core_day as (
-    select count(distinct city_id) as cities, coalesce(sum(precipitation), 0) as precip
+-- why: the daily mart must equal the day recomputed from locked core, row for row and column for column
+with expected as (
+    select
+        ds,
+        city_id,
+        count(*)::smallint as hours,
+        min(temperature_2m) as temp_min,
+        max(temperature_2m) as temp_max,
+        round(avg(temperature_2m), 2) as temp_mean,
+        sum(precipitation) as precip_sum,
+        max(wind_speed_10m) as wind_max
     from core.weather_hourly
     where ds = %(ds)s
+    group by ds, city_id
 ),
-mart_day as (
-    select count(*) as cities, coalesce(sum(precip_sum), 0) as precip
+actual as (
+    select ds, city_id, hours, temp_min, temp_max, temp_mean, precip_sum, wind_max
     from stage.weather_daily
     where ds = %(ds)s
+),
+only_in_mart as (
+    select ds, city_id, hours, temp_min, temp_max, temp_mean, precip_sum, wind_max from actual
+    except all
+    select ds, city_id, hours, temp_min, temp_max, temp_mean, precip_sum, wind_max from expected
+),
+only_in_core as (
+    select ds, city_id, hours, temp_min, temp_max, temp_mean, precip_sum, wind_max from expected
+    except all
+    select ds, city_id, hours, temp_min, temp_max, temp_mean, precip_sum, wind_max from actual
 )
-select 'cities' as rule, m.cities as found, c.cities as expected
-from mart_day m, core_day c
-where m.cities <> c.cities
+select 'mart_only' as side, ds, city_id, hours, temp_min, temp_max, temp_mean, precip_sum, wind_max
+from only_in_mart
 union all
-select 'precip_sum', m.precip, c.precip
-from mart_day m, core_day c
-where m.precip <> c.precip
+select 'core_only', ds, city_id, hours, temp_min, temp_max, temp_mean, precip_sum, wind_max
+from only_in_core

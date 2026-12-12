@@ -1,4 +1,4 @@
--- why: a weather day is exactly 240 rows, 24 distinct hours of ds for each city in core.city, nothing outside ds
+-- why: a weather day is exactly 24 rows per city in core.city, 24 distinct hours of ds for each, nothing outside ds
 with day_rows as (
     select city_id, ts_utc
     from stage.weather_hourly
@@ -14,9 +14,9 @@ select 'city ' || city_id as rule, found, 24 as expected
 from hours_per_city
 where found <> 24
 union all
-select 'total_rows', count(*), 240
+select 'total_rows', count(*), 24 * (select count(*) from core.city)
 from day_rows
-having count(*) <> 240
+having count(*) <> 24 * (select count(*) from core.city)
 union all
 select 'outside_ds', count(*), 0
 from day_rows
