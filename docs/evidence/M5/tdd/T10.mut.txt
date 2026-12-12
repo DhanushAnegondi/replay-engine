@@ -1,0 +1,2 @@
+FAILED tests/integration/test_jobs.py::test_a_quake_body_with_one_unparseable_feature_lands_nothing_and_the_plain_body_lands
+1 failed, 27 passed in 3.23s

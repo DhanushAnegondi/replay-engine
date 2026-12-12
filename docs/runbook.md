@@ -98,7 +98,9 @@ cap is an HTTP 400, not a truncation: keep windows daily.
 A corrupt, unreadable or misnamed raw file fails the `land` task on every rerun: `adopt` raises `RawIntegrityError`
 before load runs, so there is no `ops.run_log` row and no `run_failed` alert, only the Airflow `task_failed:land`
 alert. A file missing while its ledger row stays fails in `load` instead (D1; quakes read every file of the day,
-weather only the newest) and does write the failed row and the alert. Recovery, not yet drilled: delete the `raw.landed_file` row and the file, then run the refetch above for
+weather only the newest) and does write the failed row and the alert. A fresh body with a bad feature now lands nothing (R23): `land` fails with the `task_failed:land` alert and the
+retry or a later refetch fetches again, so no manual step. The recovery below, not yet drilled, is only for files
+landed before R23 or corrupted on disk: delete the `raw.landed_file` row and the file, then run the refetch above for
 that day. For the load-side cases, check with `select * from ops.alert order by alert_id desc limit 5`: the failed
 `ops.run_log` row has zero counts, so the reject count is only in the alert detail (D2-D5, a parse reject).
 

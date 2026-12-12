@@ -39,7 +39,7 @@ audit -> publish -> hash -> unlock). Every `load` writes `ops.run_log`, `ops.par
 **`land`** (no lock, idempotent): first `adopt` registers every file on disk for `(source, ds)` (an unreadable or
 misnamed file raises `RawIntegrityError` here). If the ledger then has a file and this is not a refetch (weather and
 quakes, R18), do nothing. If it is a replay and there is no file, or a refetch under replay, fail: replay never
-fetches (R22). Otherwise fetch, check the body with the same parser as `stage` (T1; a bad body lands nothing), take `sha256` of the uncompressed bytes, gzip with `mtime=0`, write
+fetches (R22). Otherwise fetch, check the body with the same parser as `stage` (T1; a bad body lands nothing, and for quakes any feature that fails parsing makes it bad, R23), take `sha256` of the uncompressed bytes, gzip with `mtime=0`, write
 `<ds>.<sha8>.json.gz.tmp`, `os.replace` to `<ds>.<sha8>.json.gz`, then
 `insert into raw.landed_file .. on conflict do nothing`. Files are never renamed or overwritten (R6). Before
 fetching, `land` registers any file on disk that is missing from `raw.landed_file` (a crash between rename and
@@ -287,3 +287,10 @@ and, per the ruling, `metadata.generated`; D3 showed the latter identical across
 Ruling R22 (lead; commit `d6c3668`): a replay run lands from disk only (adopt) and fails if a raw file is missing;
 it never fetches. A missing file fails closed in both ledger states (D1): file gone with its ledger row kept gives
 `RawIntegrityError ... unreadable` from the load; no ledger row gives the R22 error from `land`.
+
+Ruling R23 (lead, 2026-12-12, after the M5 ponytail-review, finding F1): a quake body with any feature that fails
+parsing is refused at land (nothing lands; the Airflow retry or a later refetch fetches again), because R19 plus
+append-only raw otherwise sticks the day forever: a refetched good body lands beside the bad one and stage still
+reads both. The R19 guard in `QuakeJob.stage` stays for files already on disk. Cost, accepted: a fresh bad body fails
+the `land` task with the Airflow `task_failed` alert and the rejected count in the task log, and leaves no `failed`
+`run_log` row.
