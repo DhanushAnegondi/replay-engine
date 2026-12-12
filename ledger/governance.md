@@ -232,3 +232,21 @@ Repository created and main pushed at f1ffa83. First GitHub Actions run 48937291
 "All checks passed!", "79 files already formatted", "190 passed" (unit + integration), "5 passed" (spark), "15 passed"
 (dags). Final-gate condition "one green CI run on GitHub" is met. Remaining condition: an automated test of Airflow's
 own --reprocess failed selection (result 4 PARTLY).
+
+## PLAN result 4 (pipeline-maintainer, 2026-12-12, run 2026-12-12-M6)
+Result 4 ("failure drills are automated tests") is MET. The open condition from the final gate, an automated test of
+Airflow's own `--reprocess failed` selection, is closed by T1, commit 07c9c13:
+`tests/dags/test_reprocess_selection.py`, 3 cases (none, failed, completed) on the real metadata DB through Airflow's
+private `_do_dry_run`. Expected sets were derived by hand from the official rule: none {8}, failed {2,4,5,8},
+completed {1,2,3,4,5,8}. RED was a mutation (state ignored): 2 failed, 16 passed; GREEN 18 passed
+(docs/evidence/M6/tdd/T1.md; evidence commit 87de437).
+- Counts on main at 4b176a1, from my own run: unit 94, integration 100, dags 26, spark 5 = 225, all exit 0
+  (docs/demo/test-output.md regenerated). The 26 dags tests are 15 old, 3 from T1 and 8 from T3 (f8b8f59).
+- Drill D (docs/evidence/M6/drill-reprocess-failed.md, 2026-12-12 06:31 to 06:32Z, weather_hourly 2024-02-21..23,
+  `--replay`): one of 3 success runs was marked failed; the dry-run listed only 2024-02-22; the script printed
+  `3 success, 0 failed []`, exit 0; one new `published` run_log row (ds 2024-02-22); the other two days kept their
+  start_date; the partition_hash diff was empty; `rerun_hash_mismatch` 0; all 3 DAGs paused at the end (T2, b76bbc7).
+- Bounds: the test pins a private Airflow function, so an upgrade that renames it turns the test red on purpose. Drill D
+  is one day, offline. The latest-run-per-date rule is from the Airflow source, not tested. Crash recovery remains
+  partly manual (drills A and B).
+- Reviewer for this docs unit: fact-checker (PLAN M6.5), not yet run.

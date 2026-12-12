@@ -49,7 +49,7 @@ Known issues, all open:
 | R18: if `raw.landed_file` is rebuilt by `adopt` from disk, `landed_at` follows file-name order | A day with two weather files may pick by name, not by landing order | Keep `raw.landed_file`. Lifts with a landing sequence kept on disk ([design.md](docs/design.md), R18) |
 | Live scheduled runs for 2026-12-10 and 2026-12-11 ended `audit_failed` | ERA5 has a lag of about 5 days, so those days are null and the `not_null` audit blocked them. Marts refused to build | Recover with `--refetch` once the archive has the day ([runbook](docs/runbook.md)). The audit gate working as designed, kept as evidence ([02-backfill.md](docs/evidence/M3.1/02-backfill.md)) |
 | `WAREHOUSE_DSN` set on the host with the compose hostname (`postgres`) crashes `backfill.py` | The upstream-gate query cannot resolve the name | Unset it on the host. The script then reads the warehouse through `docker compose exec`. Reported by the lead; no capture is filed |
-| `unpause` starts the live schedule | A backfill also starts today's scheduled runs | Pause the DAGs after a backfill, as `scripts/demo.sh` does |
+| `unpause` starts the live schedule | Airflow runs a backfill only on an unpaused DAG. The scheduler may create one live run when it unpauses. Drill D saw none | `backfill.py` pauses the DAG again once the step ends, if it found it paused. It does not pause after a timeout or an `AlreadyRunningBackfill` exit, because runs are still active |
 
 ## Demo
 
@@ -239,7 +239,7 @@ The definition of done in [PLAN.md](PLAN.md), item by item:
 | 1 | `docker compose up` starts Postgres 17, Airflow 3.4.1, PySpark | Met. `docker compose ps` shows 4 services up and healthy |
 | 2 | Three DAGs on real data | Met |
 | 3 | Q1 2024 backfill, completeness, oracle, 3 reruns, replay | Met, with the caveats above |
-| 4 | Failure drills are automated tests | Met for 5 drills. Crash recovery is partly manual (see Caveats) |
+| 4 | Failure drills are automated tests | **Met.** 5 drills are automated. Airflow's own `--reprocess` selection has a test on the real metadata DB ([test_reprocess_selection.py](tests/dags/test_reprocess_selection.py), commit `07c9c13`, 3 cases, [T1](docs/evidence/M6/tdd/T1.md)) and a live drill ([drill D](docs/evidence/M6/drill-reprocess-failed.md)). Crash recovery stays partly manual (see Caveats) |
 | 5 | `obskit` and `dq` used by every DAG; failures write `ops.alert` | Met. Tested in `tests/dags` and `tests/integration` |
 | 6 | CI on GitHub | **Met.** First run green: `test` 35 s (ruff, 190 passed), `spark` 2m42s (5 + 15 passed) ([run](https://github.com/DhanushAnegondi/replay-engine/actions/runs/48937291234)) |
 | 7 | README with stack diagram, figures, evidence, demo | This file |
@@ -274,7 +274,7 @@ The design lists 14 failures ([design.md](docs/design.md), failure table). This 
 | Revised quake event | The newer revision wins in either order; touched days are rehashed | `test_quake_newer_revision_wins_in_any_order_and_touched_days_are_rehashed` ([test_jobs.py:324](tests/integration/test_jobs.py)) |
 | Older revision replayed | `MERGE` is a no-op; no hash mismatch | `test_newer_then_older_revision_and_reruns_log_no_hash_mismatch` ([test_jobs.py:340](tests/integration/test_jobs.py)), `test_older_day_loaded_first_then_reruns_log_no_hash_mismatch` ([test_jobs.py:348](tests/integration/test_jobs.py)) |
 | Two writers on one day | The second waits for the lock, then rewrites identically | `test_a_second_writer_of_the_same_day_waits_on_the_lock` ([test_jobs.py:359](tests/integration/test_jobs.py)). It does not prove that stage and audit are inside the lock ([governance.md](ledger/governance.md), LATER) |
-| Backfill killed mid-range | Only unfinished days run again | `test_rerunning_only_the_unfinished_day_leaves_the_finished_day_untouched` ([test_drills.py:139](tests/integration/test_drills.py)) works at the job level: a killed load leaves no partial day, and rerunning one day leaves the other untouched. The test picks the unfinished day itself, and Airflow's selection of failed days (`backfill.py --reprocess failed`, passed on to Airflow as `--reprocess-behavior failed`) has no automated test ([M2.md](ledger/handoffs/M2.md)). Manual drills A and B ([05-chaos.md](docs/evidence/M3.1/05-chaos.md)) show the restarted scheduler resuming by itself |
+| Backfill killed mid-range | Only unfinished days run again | `test_rerunning_only_the_unfinished_day_leaves_the_finished_day_untouched` ([test_drills.py:139](tests/integration/test_drills.py)) works at the job level: a killed load leaves no partial day, and rerunning one day leaves the other untouched. The test picks the unfinished day itself. Airflow's selection of failed days (`backfill.py --reprocess failed`, passed on as `--reprocess-behavior failed`) is tested in `test_airflow_private_do_dry_run_selects_dates_per_reprocess_behavior` ([test_reprocess_selection.py](tests/dags/test_reprocess_selection.py)) and drilled in [drill D](docs/evidence/M6/drill-reprocess-failed.md). Manual drills A and B ([05-chaos.md](docs/evidence/M3.1/05-chaos.md)) show the restarted scheduler resuming by itself |
 | Replay builds the same hash from raw only | Same hash, no new raw file | `test_replay_reads_only_landed_files_and_rebuilds_the_same_hash` ([test_jobs.py:131](tests/integration/test_jobs.py)); M3.1 replay on 91 days |
 | Mart before its inputs | The task fails and retries | `test_marts_publish_both_tables_from_the_locked_core_day` ([test_jobs.py:478](tests/integration/test_jobs.py)) covers the publish, and also checks that a mart run before both inputs are published raises `not published` and logs a `failed` run ([test_jobs.py:498](tests/integration/test_jobs.py)). The upstream gate in `backfill.py` keeps its day logic in `missing_upstream`, which is unit-tested in [test_plan.py](tests/unit/test_plan.py) (`test_marts_gate_names_each_upstream_and_its_unpublished_days`, `test_marts_gate_passes_when_every_upstream_day_is_published`, `test_single_upstream_or_root_dags_are_not_gated`). The `upstream_gaps` wrapper in `backfill.py`, which reads `ops.run_log`, has no automated test. It was run by hand: read-only against the live stack, a 2023-12-30 start was refused with "quake_events not published on 2023-12-30..2023-12-31" ([M2.md](ledger/handoffs/M2.md)), and the 3-day smoke passed through it ([07-fixed-backfill-smoke.md](docs/evidence/M3.1/07-fixed-backfill-smoke.md)) |
 
@@ -331,7 +331,17 @@ The estimate for the Spark backfill was about 15 min for 91 days; the measured w
 
 ## Operations
 
-The DAGs start paused. `scripts/backfill.py` unpauses each DAG it backfills and leaves it unpaused, so the `0 0 * * *` UTC schedule starts running, and with ERA5's lag the live weather run fails its `not_null` audit ([runbook](docs/runbook.md), L-008). Pause the DAGs after a backfill (`docker compose exec -T airflow-scheduler airflow dags pause <dag>`), as `scripts/demo.sh` does on exit. Alerts go to `ops.alert`
+The DAGs start paused. `scripts/backfill.py` unpauses each DAG it backfills, because Airflow queues a backfill run only on an unpaused DAG. Since M6 (commit `b76bbc7`) it pauses the DAG again when the step ends, if it found the DAG paused ([runbook](docs/runbook.md), L-008). On a timeout (exit 2) or an exit 3 the DAG stays unpaused, because runs are still active. Pause it by hand then (`docker compose exec -T airflow-scheduler airflow dags pause <dag>`). The one live run the scheduler may create at unpause still fails the `not_null` audit while ERA5's lag stands.
+
+What Airflow selects per `--reprocess` value, for dates already in the range ([T1](docs/evidence/M6/tdd/T1.md), checked by [test_reprocess_selection.py](tests/dags/test_reprocess_selection.py)):
+
+| `--reprocess` | Dates Airflow creates a run for |
+|---|---|
+| `none` | Dates with no run |
+| `failed` | Dates with no run, and dates whose run failed. A failed scheduled or manual run is cleared and rewritten as a backfill run |
+| `completed` | Dates with no run, and dates whose run failed or succeeded |
+
+A running or queued run is never recreated under any value. The script then waits and exits 2 at the timeout. The test seeds 7 runs of mixed type and state plus one empty date. From the Airflow 3.4.1 source and not covered by the test: only the latest run per date counts, and a cleared run takes run type backfill. Drill D marked one of 3 successful days failed. `--reprocess failed` recreated that day and left the other two untouched, and the DAG ended paused. Alerts go to `ops.alert`
 and, if `ALERT_WEBHOOK_URL` is set, to a webhook. The webhook URL is never logged ([governance.md](ledger/governance.md)).
 
 | Task | Command |
@@ -441,7 +451,7 @@ backfill republished the day.
 - **USGS deletions are applied as tombstones, but only when a day is fetched again.** A deletion after the day was landed is expected to show up on the next `--refetch` ([R20](docs/design.md)); the Q1 refetch found 38 tombstones, all for ids not in core before. No stored event was seen flipping to deleted live: that path is tested only with a synthetic revision (T8, D7b).
 - **Weather is not fresh.** Open-Meteo publishes ERA5 "daily with 5 days delay" ([Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api)), so a live run for a day still inside that delay lands nulls and fails the `not_null` audit until the day is refetched ([design.md](docs/design.md), [runbook](docs/runbook.md)).
 - **A killed try leaves no `run_log` row.** Only Airflow's task history shows it.
-- **`unpause` starts the live schedule.** See the known issues.
+- **`unpause` can start one live run.** See the known issues.
 - **Local only.** One laptop, local Spark, no production load. The scale estimates for 10x cities are estimates.
 - **Open-Meteo's free tier** is for non-commercial use and limited to 10,000 calls a day ([pricing](https://open-meteo.com/en/pricing)).
   A full backfill into an empty raw store makes one weather request a day, 91 in all, plus any retries (not counted); Open-Meteo may count a 10-location request as more than one call, which
@@ -480,19 +490,19 @@ under `data/` and the Postgres volume are not in git, so a fresh clone must run 
 
 | Command | Runs | Result at this revision |
 |---|---|---|
-| `uv run pytest tests/unit -q` | Planner, backfill script, hashes, parsers, raw, sources, obskit | 90 passed in 0.54 s |
-| `make test-int` | Integration tests against a test database on the compose Postgres: jobs, drills, dq, raw, migrate, schema, obskit | 100 passed in 8.46 s |
-| `make test-dags` | DAG integrity: imports, schedule, retries, alert callback, `land` and `load` rules, replay param wiring | 15 passed in 2.25 s |
-| `make test-spark` | The Spark mart job, in the Airflow container | 5 passed in 12.26 s |
-| `make check` | `ruff check` and the unit tests | All checks passed; 90 passed |
+| `uv run pytest tests/unit -q` | Planner, backfill script, hashes, parsers, raw, sources, obskit | 94 passed in 0.78 s |
+| `make test-int` | Integration tests against a test database on the compose Postgres: jobs, drills, dq, raw, migrate, schema, obskit | 100 passed in 8.52 s |
+| `make test-dags` | DAG integrity: imports, schedule, retries, alert callback, `land` and `load` rules, replay param wiring, fail-fast `land`, Airflow reprocess selection | 26 passed in 2.85 s |
+| `make test-spark` | The Spark mart job, in the Airflow container | 5 passed in 21.75 s |
+| `make check` | `ruff check` and the unit tests | All checks passed; 94 passed |
 
-Total: 210 tests (90 + 100 + 15 + 5), run at `5a667b9`. Real output: [docs/demo/test-output.md](docs/demo/test-output.md). CI ([ci.yml](.github/workflows/ci.yml))
+Total: 225 tests (94 + 100 + 26 + 5), run at `4b176a1`. Real output: [docs/demo/test-output.md](docs/demo/test-output.md). CI ([ci.yml](.github/workflows/ci.yml))
 runs the same four suites (`tests/dags` since commit `a149df3`) with actions pinned to commit SHAs. First GitHub run: green ([48937291234](https://github.com/DhanushAnegondi/replay-engine/actions/runs/48937291234)).
 
 ## How it was built
 
 Claude Code agents built it, one milestone at a time, each with a named owner agent, a skill list, a model and a reviewer
-([PLAN.md](PLAN.md)). A governor agent audited the M0.2 to M3.1 handoffs against that table in two gates (M0, and M1 to M3.1). The final governor gate (Fable) audited everything after that, including M3.2, M4 and the review-fix commits, and ruled ACCEPT WITH CONDITIONS: one green CI run on GitHub (met: [run 48937291234](https://github.com/DhanushAnegondi/replay-engine/actions/runs/48937291234)), and an automated test of Airflow's own `--reprocess failed` selection (still open) ([governance.md](ledger/governance.md), Final gate). Every Sol and Neon review is filed verbatim in [ledger/reviews/](ledger/reviews/). A tracer agent kept the run table to the end, workflow agents included ([agent-runs.md](ledger/agent-runs.md)). Recorded deviations include M1.1b on Opus, not Sonnet; the waived retroactive RED runs for M1.2, M1.3 and M2.2; and the M2.3 fold, which was not accepted, after which pipeline-tester added the missing crash-resume and empty-weather-day drills (`b3bce38`) ([governance.md](ledger/governance.md)). The
+([PLAN.md](PLAN.md)). A governor agent audited the M0.2 to M3.1 handoffs against that table in two gates (M0, and M1 to M3.1). The final governor gate (Fable) audited everything after that, including M3.2, M4 and the review-fix commits, and ruled ACCEPT WITH CONDITIONS: one green CI run on GitHub (met: [run 48937291234](https://github.com/DhanushAnegondi/replay-engine/actions/runs/48937291234)), and an automated test of Airflow's own `--reprocess failed` selection (met in M6: [test](tests/dags/test_reprocess_selection.py), commit `07c9c13`) ([governance.md](ledger/governance.md), Final gate and PLAN result 4). Every Sol and Neon review is filed verbatim in [ledger/reviews/](ledger/reviews/). A tracer agent kept the run table to the end, workflow agents included ([agent-runs.md](ledger/agent-runs.md)). Recorded deviations include M1.1b on Opus, not Sonnet; the waived retroactive RED runs for M1.2, M1.3 and M2.2; and the M2.3 fold, which was not accepted, after which pipeline-tester added the missing crash-resume and empty-weather-day drills (`b3bce38`) ([governance.md](ledger/governance.md)). The
 project memory is in [ledger/](ledger/): [STATE](ledger/STATE.md), [governance](ledger/governance.md),
 [lessons](ledger/lessons.md) (L-001 to L-019), [agent runs](ledger/agent-runs.md) and [handoffs](ledger/handoffs/).
 

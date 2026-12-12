@@ -15,8 +15,11 @@ Save the snapshot before any rewrite; after a rerun or replay the four snapshot 
   logical date, so ds D never loads. Delete such runs first (REST `DELETE /api/v2/dags/{dag}/dagRuns/{run_id}`),
   or keep `dags test` out of ranges you will backfill. Check with `airflow backfill create ... --dry-run`:
   every date in the range must be listed.
-- `scripts/backfill.py` unpauses each DAG, which also starts the live schedule (L-008). With ERA5's lag the live
-  weather run fails its not_null audit and marts refuse to build; that is expected, not a backfill failure.
+- `scripts/backfill.py` unpauses each DAG, because Airflow queues a backfill run only on an unpaused DAG (L-008).
+  When the step ends it pauses the DAG again if it found it paused (commit `b76bbc7`). After a timeout (exit 2) or
+  exit 3 the DAG stays unpaused, because runs are still active: pause it by hand. The one live run the scheduler may
+  create at unpause still fails its not_null audit while the ERA5 lag stands, and marts refuse to build; that is
+  expected, not a backfill failure. Drill D saw no live run ([drill-reprocess-failed.md](evidence/M6/drill-reprocess-failed.md)).
 
 ## Backfill
 Lineage order: both cores before the marts.
@@ -39,6 +42,9 @@ How `backfill.py` steps:
 - Per-day states count only backfill runs (`list-runs` minus `list-runs --no-backfill`, which filters on
   `run_type`; a scheduled run a backfill took over keeps its `scheduled__` id), the latest per day by
   `run_after`, then `start_date` (not started counts as latest), then `run_id`.
+- `--reprocess` selects per date (test: `tests/dags/test_reprocess_selection.py`). Only the latest run per date
+  counts. A running or queued run is never recreated under any value, and the symptom is exit 2 at the timeout.
+  `failed` also recreates a failed scheduled or manual run in place and rewrites it to run type backfill.
 - If `backfill create` is refused with `AlreadyRunningBackfill`, the script retries every 15 s until the active
   backfill ends, then creates its own; past `--timeout-minutes` it exits 2.
 
@@ -97,7 +103,7 @@ cap is an HTTP 400, not a truncation: keep windows daily.
 ### Bad raw file
 A corrupt, unreadable or misnamed raw file fails the `land` task on every rerun: `adopt` raises `RawIntegrityError`
 before load runs, so there is no `ops.run_log` row and no `run_failed` alert, only the Airflow `task_failed:land`
-alert. A file missing while its ledger row stays fails in `load` instead (D1; quakes read every file of the day,
+alert. Since M6 (`f8b8f59`) a missing raw file (`NoRawFile`) or a bad one (`RawIntegrityError`) fails `land` on the first try with no retry; other errors still retry. A file missing while its ledger row stays fails in `load` instead (D1; quakes read every file of the day,
 weather only the newest) and does write the failed row and the alert. A fresh body with a bad feature now lands nothing (R23): `land` fails with the `task_failed:land` alert and the
 retry or a later refetch fetches again, so no manual step. The recovery below, not yet drilled, is only for files
 landed before R23 or corrupted on disk: delete the `raw.landed_file` row and the file, then run the refetch above for
