@@ -184,3 +184,34 @@ beside the bad one and stage still reads both (reproduced by the reviewer and th
 in QuakeJob.stage stays for files already on disk. Cost, accepted: a fresh bad body fails the `land` task with the
 Airflow task_failed alert and the rejected id in the task log, and leaves no `failed` run_log row. Option (b), keep
 landing and drill a manual delete, was rejected: it keeps a known stuck-day path for a manual step.
+
+## M5 conditions check (governor, Fable, 2026-12-12, run_id 2026-12-12-M5, at 7760a4e)
+
+Verdict: C1, C2, C4 CLOSED. C3 OPEN (L-019 third occurrence, on the T10 run). R23/T10 code accepted on evidence.
+
+Re-run by the governor at 7760a4e, clean tree: `uv run pytest tests/unit -q` -> 90 passed, exit 0;
+`make test-dags` -> 15 passed, exit 0. Not re-run: integration (handoff says 100), spark 5, T10 mutation, any drill.
+Skills: no Skill tool in this run; verification-gate and agent-contract arrived as preloaded skill text (as V6).
+
+- C1 closed: `ledger/reviews/m5-code.md` holds T1-T6, T8 verdicts (91e15a0) and the ponytail-review code/tests/
+  recheck verdicts (c12f8d0). T9 71d4f5a reviewed by the Fable code pass (trace 3305-3312, ponytail-review and
+  verification-gate loaded): no finding, `--help` and exit-2 smoke.
+- C2 closed: PLAN.md rows M5.0-M5.5 (lines 52-57), `ledger/handoffs/M5.md`, STATE.md "M5 CLOSED", agent-runs.md
+  "M5 API hardening (tracer close)" for trace 2203-3267 (309c6de). Residual: trace 3268-3511 (ponytail-review,
+  T10, demo, fig-6) is not in the run table; handoffs/M5.md is a 32-line summary, not the agent-contract labels.
+- C4 closed: docs/evidence/M5/tdd/T4.md marks the RED output "NOT SAVED".
+- C3 open: the brief template now has a `Skills:` line and the L-019 rule (309c6de), but the first runs after it
+  repeated the miss. T10 code-reviewer a8ac67a0 (trace 3384-3392) made 1 Skill call, verification-gate, and 0 of its
+  2 frontmatter skills (agent-contract, ponytail-review); its persisted verdict lists no skills loaded. T10 builder
+  a26ffffd (3366-3382) loaded ponytail, pipeline-testing, python-standards; not pipeline-design-patterns (PLAN M5.1)
+  and no ponytail-review on its own diff (agent-contract rule 13). Per C3 this is SEND-BACK for the T10 review only.
+- R23/T10: ruling recorded with its cost and the rejected option. 308bf2f is 6 lines in jobs.py (`_refuse_rejects`),
+  R19 stage guard kept; RED saved (`DID NOT RAISE ValueError`, test_jobs.py:227), mutation after commit killed
+  (1 failed, 27 passed), L-020 obeyed. 19adb95 trigger_rule removal has RED 2 failed and GREEN 15, reproduced here.
+  4439b03 updates design and runbook. Reviewer PASS on Fable with reruns; its README:71/:98 note is fixed
+  (README 91, 99 after 19854aa/463647a). Unproven: that the 5-bullet T10 entry is the reviewer's verbatim return.
+
+One change to close C3: a code-reviewer (not the builder) re-reviews 308bf2f + 19adb95 with ponytail-review and
+agent-contract loaded by Skill call, and the verdict with its skills-loaded line is appended to m5-code.md.
+
+Evidence command: `uv run pytest tests/unit -q` -> 90 passed; `make test-dags` -> 15 passed.
