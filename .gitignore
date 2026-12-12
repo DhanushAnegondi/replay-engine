@@ -23,3 +23,4 @@ docs/spec/de-04.json
 
 # reference images from a third-party article: local only
 docs/style/ref/
+.claude/worktrees/

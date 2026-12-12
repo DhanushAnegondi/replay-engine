@@ -388,9 +388,10 @@ def test_an_event_at_next_midnight_is_left_to_the_next_day(db, store):
         ("r1", "published", 67, 66, 0, 1),
         ("r2", "published", 1, 1, 0, 0),
     ]
-    assert db.execute(
-        "select ds, count(*) from core.quake_event group by ds order by ds"
-    ).fetchall() == [(DS, 66), (NEXT_DS, 1)]
+    assert db.execute("select ds, count(*) from core.quake_event group by ds order by ds").fetchall() == [
+        (DS, 66),
+        (NEXT_DS, 1),
+    ]
 
 
 def test_one_malformed_quake_feature_fails_the_day_and_keeps_the_published_day(db, store):
@@ -521,9 +522,12 @@ def weather_with_new_generationtime():
 
 
 def input_digests(conn, dag_id):
-    return [d for (d,) in conn.execute(
-        "select input_sha256 from ops.run_log where dag_id = %s order by logged_at", (dag_id,)
-    )]
+    return [
+        d
+        for (d,) in conn.execute(
+            "select input_sha256 from ops.run_log where dag_id = %s order by logged_at", (dag_id,)
+        )
+    ]
 
 
 def test_weather_refetch_differing_only_in_generationtime_keeps_the_partition_hash(db, store, monkeypatch):
