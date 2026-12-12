@@ -1,6 +1,6 @@
 # replay-engine: idempotent backfill and replay on real public data
 
-`replay-engine` loads two public APIs into Postgres with Airflow 3 and PySpark. On the 91 days of Q1 2024 it shows that a rerun (weather, quakes and marts) or a replay from raw files (weather and marts only, into a populated warehouse) leaves each day's hash unchanged. The hash is sha256 over business-column text, not table bytes; see [Caveats](#caveats). It runs on one laptop with `make up`, which writes `.env` from `.env.example` (plus `AIRFLOW_UID`) if it is missing, creates `data/` and `logs/`, then runs `docker compose up -d --build --wait`.
+`replay-engine` loads two public APIs into Postgres with Airflow 3 and PySpark. On the 91 days of Q1 2024 it shows that a rerun (weather, quakes and marts) or a replay from raw files with the network cut (weather, quakes and marts, see [Caveats](#caveats) for the scope) leaves each day's hash unchanged. The hash is sha256 over business-column text, not table bytes; see [Caveats](#caveats). It runs on one laptop with `make up`, which writes `.env` from `.env.example` (plus `AIRFLOW_UID`) if it is missing, creates `data/` and `logs/`, then runs `docker compose up -d --build --wait`.
 
 Three DAGs do the work. `weather_hourly` loads Open-Meteo ERA5 hourly weather for 10 cities. `quake_events` merges USGS
 earthquake events by event id, and the newer revision wins. `daily_marts` aggregates both with Spark. Each day is one
@@ -20,10 +20,16 @@ Read these before the numbers.
   text ([design.md](docs/design.md), determinism rule 6). Postgres page layout, row order on disk and the audit columns
   are never hashed. The hash does react to a real change: one temperature moved by 0.1 changed the snapshot hash, and
   the change was rolled back ([03-rerun.md](docs/evidence/M3.1/03-rerun.md)).
-- **Replay "makes zero API calls" is inferred, not measured on the network.** Evidence: the `land` task of all 91 replay
-  runs ended `skipped`, and `raw.landed_file` kept 186 rows before and after ([04-replay.md](docs/evidence/M3.1/04-replay.md)).
-  No packet capture was taken. A rerun also reads the existing raw file, so rerun and replay share the same `load` path.
-- **Replay ran into a populated warehouse, for weather and marts only.** It was never run from an empty core. A replay
+- **Replay makes zero API calls: measured with the network cut (M5).** The containers ran on an internal Docker network with no
+  route out; a probe from inside got `ConnectError ... Temporary failure in name resolution`. D1 rebuilt 3 days (2024-01-15..17) of
+  weather, quakes and marts into an empty scratch database from 6 raw files, and all 12 (table, day) hashes and row counts equalled
+  the warehouse's ([D1](docs/evidence/M5/D1-offline-replay.md)). D7a replayed 7 days through real Airflow with the internet cut:
+  four `backfill.py --replay` steps, each `7 success, 0 failed`, snapshot and 28 per-day hashes unchanged, `raw.landed_file` 186
+  before and after, no new file under `data/raw` ([D7a](docs/evidence/M5/D7a-airflow-offline-replay.md)). The 91-day M3.1 replay
+  itself was still not network-cut: there only the skipped `land` tasks and the unchanged file count were seen
+  ([04-replay.md](docs/evidence/M3.1/04-replay.md)). A rerun also reads the existing raw file, so rerun and replay share the same `load` path.
+- **Replay scope.** The 91-day M3.1 replay covered weather and marts into a populated warehouse. In M5 an empty-core replay ran for
+  3 days (D1, scratch database) and a populated-warehouse replay for 7 days with quakes (D7a); neither covers the full quarter. A replay
   into an emptied core also needs `truncate ops.applied_file` ([runbook](docs/runbook.md)).
 - **Crash recovery is mostly Airflow's own.** After a scheduler kill, the restarted scheduler resumed the backfill by
   itself. Evidence is two manual drills ([05-chaos.md](docs/evidence/M3.1/05-chaos.md)) plus two automated crash tests in
@@ -79,10 +85,10 @@ What the full transcript shows:
 | Passes per day, 2024-02-10 / 11 / 12 | 9 / 8 / 8 | 10 / 9 / 9 | 11 / 10 / 10 |
 | Distinct hashes per day | 1 / 1 / 1 | 1 / 1 / 1 | 1 / 1 / 1 |
 | `rerun_hash_mismatch` | 0 | 0 | 0 |
-| `raw.landed_file` rows | 186 | 186 | 186 |
+| `raw.landed_file` rows | 186 | 186 | 186 (280 after the M5 refetches) |
 | Four snapshot hashes | start values | equal to start | equal to start |
 
-Source: [docs/demo/transcript.md](docs/demo/transcript.md). The first run of the script is not kept, because its pause
+Source: [docs/demo/transcript.md](docs/demo/transcript.md). Since M5 (R22) `land` is no longer skipped on a replay: it runs and adopts the file from disk (D7a: 28 `land` task runs ended `success`, about 0.2 s each), so the "expect skipped" step of the script and the screenshots below predate that. The first run of the script is not kept, because its pause
 output was unclear. The script was changed to print `is_paused` per DAG, and this second run is the one filed.
 
 The step-by-step walkthrough (land, stage, audit, publish, rerun, replay, equal hashes) is a small HTML page:
@@ -112,16 +118,16 @@ database. Figure source: [stack.html](docs/figures/stack.html).
 
 | Module | Lines | Owns |
 |---|---|---|
-| [`src/replay/jobs.py`](src/replay/jobs.py) | 366 | `PartitionJob` (lock, stage, audit, publish, hash, run_log) and the weather, quake and mart jobs |
-| [`src/replay/raw.py`](src/replay/raw.py) | 70 | Content-addressed, write-once raw landing and `raw.landed_file` |
-| [`src/replay/sources.py`](src/replay/sources.py) | 71 | The only API calls: `fetch_weather`, `fetch_quakes` with retry |
-| [`src/replay/parse.py`](src/replay/parse.py) | 142 | Pure parsers that keep decimals as `Decimal` |
+| [`src/replay/jobs.py`](src/replay/jobs.py) | 396 | `PartitionJob` (lock, stage, audit, publish, hash, run_log) and the weather, quake and mart jobs |
+| [`src/replay/raw.py`](src/replay/raw.py) | 73 | Content-addressed, write-once raw landing and `raw.landed_file` |
+| [`src/replay/sources.py`](src/replay/sources.py) | 72 | The only API calls: `fetch_weather`, `fetch_quakes` with retry |
+| [`src/replay/parse.py`](src/replay/parse.py) | 147 | Pure parsers that keep decimals as `Decimal` |
 | [`src/replay/plan.py`](src/replay/plan.py) | 47 | The backfill planner: root range, then each downstream DAG |
-| [`src/replay/spark_marts.py`](src/replay/spark_marts.py) | 92 | The Spark mart job over JDBC |
+| [`src/replay/spark_marts.py`](src/replay/spark_marts.py) | 93 | The Spark mart job over JDBC |
 | [`src/replay/db.py`](src/replay/db.py), [`migrate.py`](src/replay/migrate.py), [`config.py`](src/replay/config.py) | 24, 48, 27 | Connection and sorted advisory locks, hash-checked migrations, settings |
 | [`src/obskit/core.py`](src/obskit/core.py) | 153 | `Monitor` checks, Log, Table and Webhook sinks |
 | [`src/dqkit/__init__.py`](src/dqkit/__init__.py) | 26 | Runs `dq/checks/<schema.table>/*.sql`; a returned row is a violation |
-| [`dags/`](dags) | 47, 47, 38 | `weather_hourly`, `quake_events`, `daily_marts` |
+| [`dags/`](dags) | 50, 50, 38 | `weather_hourly`, `quake_events`, `daily_marts` |
 | [`scripts/backfill.py`](scripts/backfill.py) | 172 | Backfill, rerun, replay, refetch, resume |
 
 Line counts are `wc -l` at this commit.
@@ -139,7 +145,7 @@ Grain and keys, from [design.md](docs/design.md):
 |---|---|---|---|
 | `raw.landed_file` | landed file | `(source, ds, sha256)` | append-only |
 | `core.weather_hourly` | city x UTC hour | `(city_id, ts_utc)` | restate the whole day |
-| `core.quake_event` | USGS event, latest revision | `event_id`, version `(updated_ms, row_sha256)` | latest wins; older revisions stay in raw |
+| `core.quake_event` | USGS event, latest revision, including `deleted` tombstones (R20) | `event_id`, version `(updated_ms, row_sha256)` | latest wins; older revisions stay in raw |
 | `mart.weather_daily` | city x UTC day | `(ds, city_id)` | restate the whole day |
 | `mart.quake_daily` | UTC day with at least one event | `ds` | restate the whole day |
 | `ops.run_log`, `ops.partition_hash` | DAG or table x ds x run x try | includes `try_number` | append-only |
@@ -150,7 +156,8 @@ Postgres. There is no personal data in either source.
 Measured sizes on 2024-01-15 ([M1.md](ledger/handoffs/M1.md)): the Open-Meteo answer for 10 cities is 12,761 B (2,010 B
 gzipped). The USGS answer with 66 events is 47,620 B (6,599 B gzipped). Over Q1 the quake volume was 6,328 events in 91
 days, between 40 and 176 a day ([02-backfill.md](docs/evidence/M3.1/02-backfill.md)). That is below the design probe
-of about 100 a day.
+of about 100 a day. After the M5 refetch `core.quake_event` holds 6,366 rows for Q1: 6,328 live events plus 38 deleted tombstones
+([D7b](docs/evidence/M5/D7b-airflow-refetch.md), snapshot taken at 2024-01-01..2024-03-31).
 
 ## How it works, in figures
 
@@ -176,6 +183,40 @@ range, one `airflow backfill create` at a time.
 ![Determinism and recovery over the same 91 days: backfill, three weather and mart reruns and one quake rerun, one weather and mart replay, and two scheduler-kill drills leave all four snapshot hashes unchanged, one distinct hash per day on 91 of 91 days, and rerun_hash_mismatch 0; a separate panel shows the live run for 2026-12-10 failing the not_null audit](docs/figures/fig-5-determinism.png)
 
 The result. Four snapshot hashes before and after, from the M3.1 evidence below.
+
+## API ingestion: good practice, no silent loss, offline replay
+
+![How an API response becomes a raw file in three modes: default fetches only if the day has no raw file, refetch always fetches and lands new bytes beside the old, replay adopts from disk and raises if a raw file is missing; fetch, body check and land file feed store.files, which the weather job reads as newest file only and the quake job merges as every file with newer wins](docs/figures/fig-6-land-path.png)
+
+How `land` gets a file in each mode. `adopt` registers whatever is already on disk, so a lost ledger row is rebuilt from the files. Figure
+source: [fig-6-land-path.html](docs/figures/fig-6-land-path.html).
+
+M5 hardened the API side after a review that asked for good API practice, no discarded data, raw kept, backfill from stored data and a
+check of what the API returns on each call. The audit and plan are in [docs/evidence/M5/](docs/evidence/M5/00-audit-plan.md); the rulings
+R19 to R22 are in [governance.md](ledger/governance.md) and [design.md](docs/design.md). Test-first notes (RED, GREEN, mutation) are in
+[docs/evidence/M5/tdd/](docs/evidence/M5/tdd/).
+
+| Practice | Where in code | What proves it |
+|---|---|---|
+| Retries; `Retry-After` honoured | `retryable`, `wait`, `get` in [sources.py](src/replay/sources.py): 5 attempts, exponential backoff with jitter, `Retry-After` capped at 60 s, timeout 30 s (connect 10 s) | D2 ([D2-D5](docs/evidence/M5/D2-D5-fault-injection.md)): 503 then 200 gave 2 requests and 1 file; 429 with `Retry-After: 2` gave a 2.0 s gap, for both APIs. Unit tests in [test_sources.py](tests/unit/test_sources.py) |
+| A 200 with a bad body lands nothing | `check` argument of `_land` in [jobs.py](src/replay/jobs.py), the same parser as `stage` | T1 (2 tests, RED then GREEN, mutant killed, [T1.md](docs/evidence/M5/tdd/T1.md)); D2: HTML, truncated and wrong-shape bodies gave 1 request, 0 files, 0 rows, for both APIs |
+| Raw kept as the exact bytes, checked on every read | `land`, `adopt`, `read` in [raw.py](src/replay/raw.py): content-addressed, write-once, `RawIntegrityError` on an unreadable or mismatched file | D4 ([D4](docs/evidence/M5/D4-raw-sweep.md)): 186 of 186 registered files re-read by `RawStore.read`, 0 errors, 0 files off the ledger, 0 ledger rows without a file; a negative control caught its 3 injected faults. The sweep script is not committed, and it ran before the D7b refetch, so the 280 files now registered were not swept. T4 covers `adopt` |
+| A rejected feature fails the day (R19) | `QuakeJob.stage` in [jobs.py](src/replay/jobs.py) raises when any feature fails parsing | T2 (RED, GREEN, mutant killed); D5: one bad feature of 132 gave a `failed` run_log row, one `run_failed` alert, and core unchanged (66 rows, same hash) |
+| Deletions applied (R20) | `fetch_quakes` sends `includedeleted=true` ([sources.py](src/replay/sources.py)); [003_quake_deleted.sql](sql/migrations/003_quake_deleted.sql); the mart and `reconcile` count only non-deleted events | T8 (live check of the API shape first); D7b: 38 tombstones on 28 days, core +38 rows (6,328 live + 38 = 6,366), `mart.quake_daily` unchanged on all 91 days |
+| `endtime` is inclusive | The `origin >= end` filter in `QuakeJob.stage` leaves an event at next midnight to the next day | T5 test (RED, GREEN, mutant killed); D6 ([D3-D6](docs/evidence/M5/D3-D6-api-facts.md)): an event at an exact second is found with that second as `starttime` or as `endtime`, so both ends are inclusive; fractional seconds in `endtime` are cut |
+| Replay works offline and never fetches (R22) | The `replay` branch of `_land` in [jobs.py](src/replay/jobs.py); `--replay` in [backfill.py](scripts/backfill.py) | D1: network cut, 12 of 12 hashes equal, a missing raw file fails closed. D7a: 4 steps, `7 success, 0 failed` each, hashes and file count unchanged. T3 (RED, GREEN, mutant killed) |
+| Refetch returns different bytes, same result | `--refetch` in `_land`; weather reads the newest file, quakes merge all files, newer revision wins | D3 and D7b (next paragraph); T6 tests; D7b: after 3 new Open-Meteo files, the weather and mart hashes of all 91 days are equal and `rerun_hash_mismatch` is 0 |
+
+What the API returns differently on a rerun (live, 2026-12-12). Open-Meteo: two identical calls 3 s apart gave different sha256, and the
+only differing JSON paths were `generationtime_ms` (10 of 10); the 1,200 hourly values matched, and the stored raw file for 2024-01-15
+differed from live the same way (D3). So every weather refetch lands a new file, and the partition hash stays the same because the hash covers business
+columns only (T6; D7b: 3 refetched days, all 91 days' weather and mart hashes equal). USGS: two calls 3 s apart were byte-identical,
+including `metadata.generated`, so the R21 premise of a changing `metadata.generated` was not seen (D3, one pair of calls). The USGS
+refetch over Q1 with `includedeleted=true` landed 91 files that all differ in bytes from the stored ones, but the 6,328 shared
+features were property-identical and the only change was the 38 deleted events; one comparison cannot tell API drift from the new
+parameter (D7b). Raw keeps both versions and nothing is overwritten (R21). The core quake hash moved on the 28 days that gained a tombstone
+(63 of 91 days still have one hash; the second hash sits under a new input digest) and the mart hash did not, because the mart counts
+live events only. `rerun_hash_mismatch` stayed 0.
 
 ## Spec targets and measured results
 
@@ -208,6 +249,10 @@ The definition of done in [PLAN.md](PLAN.md), item by item:
 
 Notes on the numbers:
 
+- M5 moved some M3.1 numbers. `core.quake_event` for Q1 is now 6,366 rows (6,328 live + 38 deleted tombstones) with snapshot hash
+  `301480e8...02cfb`, so the quake row in the "Four tables unchanged" line above describes the M3.1 state. The three other snapshot
+  hashes (`core.weather_hourly` 21,840 rows, both marts) are equal after the M5 refetch and replays ([D7b](docs/evidence/M5/D7b-airflow-refetch.md)).
+  `raw.landed_file` holds 280 files (184 usgs, 96 open_meteo), up from 186 (D7b).
 - The 466 `published` rows per DAG are 91 x 5 passes, plus 1 `dags test` row and 10 chaos-drill rows
   ([06-final.md](docs/evidence/M3.1/06-final.md)).
 - The quake input digest changes between passes, because it covers every applied USGS file and the live days add files.
@@ -396,7 +441,7 @@ backfill republished the day.
 - **Per-day atomicity only.** A reader can see some days restated and others not during a backfill (R15).
 - **Late quake revisions are not picked up automatically.** A revision after the day needs an explicit `--refetch`
   ([design.md](docs/design.md), not built).
-- **USGS deletions are not applied.** The query has no delete signal.
+- **USGS deletions are applied as tombstones, but only when a day is fetched again.** A deletion after the day was landed shows up on the next `--refetch` ([R20](docs/design.md)); the Q1 refetch found 38.
 - **Weather is not fresh.** Open-Meteo publishes ERA5 "daily with 5 days delay" ([Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api)), so a live run for a day still inside that delay lands nulls and fails the `not_null` audit until the day is refetched ([design.md](docs/design.md), [runbook](docs/runbook.md)).
 - **A killed try leaves no `run_log` row.** Only Airflow's task history shows it.
 - **`unpause` starts the live schedule.** See the known issues.
@@ -414,7 +459,7 @@ backfill republished the day.
 | Interval mappers for rollups and rolling windows | No such table exists |
 | Watermarks and automatic restatement of late data | Explicit `--refetch` instead |
 | Partition leases, Airflow pools, priority weights | Advisory locks and `max_active_runs` are enough on one laptop |
-| Table partitioning, batched Spark jobs, SCD2 for quakes, USGS delete handling, roles per layer, OpenLineage | Cost more code than a load this size needs |
+| Table partitioning, batched Spark jobs, SCD2 for quakes, roles per layer, OpenLineage | Cost more code than a load this size needs |
 | Iceberg, dbt, Kafka, Kubernetes, Terraform, Celery, Great Expectations, Soda | Non-goals in [PLAN.md](PLAN.md) |
 | A GitHub CI run | Blocked until the repository exists |
 
@@ -439,13 +484,13 @@ under `data/` and the Postgres volume are not in git, so a fresh clone must run 
 
 | Command | Runs | Result at this revision |
 |---|---|---|
-| `uv run pytest tests/unit -q` | Planner, backfill script, hashes, parsers, raw, sources, obskit | 78 passed in 0.60 s |
-| `make test-int` | Integration tests against a test database on the compose Postgres: jobs, drills, dq, raw, migrate, schema, obskit | 83 passed in 6.78 s |
+| `uv run pytest tests/unit -q` | Planner, backfill script, hashes, parsers, raw, sources, obskit | 90 passed in 0.52 s |
+| `make test-int` | Integration tests against a test database on the compose Postgres: jobs, drills, dq, raw, migrate, schema, obskit | 99 passed in 8.37 s |
 | `make test-dags` | DAG integrity: imports, schedule, retries, alert callback, `land` and `load` rules | 11 passed in 2.37 s |
-| `make test-spark` | The Spark mart job, in the Airflow container | 3 passed in 11.41 s |
-| `make check` | `ruff check` and the unit tests | All checks passed; 78 passed |
+| `make test-spark` | The Spark mart job, in the Airflow container | 5 passed in 12.44 s |
+| `make check` | `ruff check` and the unit tests | All checks passed; 90 passed |
 
-Total: 175 tests. Real output: [docs/demo/test-output.md](docs/demo/test-output.md). CI ([ci.yml](.github/workflows/ci.yml))
+Total: 205 tests (90 + 99 + 11 + 5), run at `503ca5b`. Real output: [docs/demo/test-output.md](docs/demo/test-output.md). CI ([ci.yml](.github/workflows/ci.yml))
 runs the same four suites (`tests/dags` since commit `a149df3`) with actions pinned to commit SHAs, and has never run on GitHub.
 
 ## How it was built
@@ -463,6 +508,7 @@ project memory is in [ledger/](ledger/): [STATE](ledger/STATE.md), [governance](
 | M3.1 backfill and proof | `6385e8a` to `e08a687` | Q1 backfill, 3 reruns, replay, chaos drills |
 | M3.2 oracle | `900bfa0` | Independent reconciliation, PASS |
 | M4.1 figures | `9f33983`, `a1134af`, `63217ab` | Stack diagram and five figures, then the design-review fixes |
+| M5 API hardening | `6744131` to `503ca5b` | Audit, R19 to R22, body check, replay without fetch, tombstones, drills D1 to D7b, figure 6 |
 | Review fixes | `b6ffcb0`, `0f37108`, `b3bce38`, `b5074ec`, `9cb774d`, `37bc45b` | Code and data review findings, R18 refetch, drill tests, dq reconcile, backfill gate, 3-day smoke |
 
 ## Credits
@@ -483,12 +529,12 @@ project memory is in [ledger/](ledger/): [STATE](ledger/STATE.md), [governance](
 | `src/obskit/`, `src/dqkit/` | Observability library, data-quality runner |
 | `dq/checks/` | The 8 audit SQL files, one folder per stage table |
 | `dags/` | `weather_hourly`, `quake_events`, `daily_marts` |
-| `sql/migrations/` | `001_init.sql` (schemas, tables, hash functions, views), `002_applied_file.sql` |
+| `sql/migrations/` | `001_init.sql` (schemas, tables, hash functions, views), `002_applied_file.sql`, `003_quake_deleted.sql` |
 | `scripts/` | `backfill.py` (planner CLI), `demo.sh` (this README's demo) |
 | `tests/` | `unit/`, `integration/`, `dags/`, `spark/`, fixtures |
 | `docs/design.md`, `docs/runbook.md`, `docs/interfaces.md`, `docs/review-m0.2.md` | Design, operations, module interfaces, review rulings |
-| `docs/evidence/` | M3.1 backfill, rerun, replay, chaos captures with `snapshot.sql` and `checks.sql`; M3.2 oracle |
-| `docs/figures/` | The stack diagram and five figures, with HTML sources |
+| `docs/evidence/` | M3.1 backfill, rerun, replay, chaos captures with `snapshot.sql` and `checks.sql`; M3.2 oracle; M5 audit, TDD notes and drills D1 to D7b |
+| `docs/figures/` | The stack diagram and six figures, with HTML sources |
 | `docs/demo/`, `docs/img/` | Demo transcript, test output, whiteboard page, number trace; Airflow UI screenshots |
 | `ledger/` | State, governance rulings, lessons, agent runs, handoffs (the tool-call trace `ledger/trace.jsonl` is git-ignored and stays local) |
 | `.github/workflows/` | CI |
