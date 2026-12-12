@@ -486,3 +486,57 @@ def test_a_monitor_error_after_publish_is_logged_and_the_published_run_stands(db
     assert statuses == ["published"]
     assert db.execute("select count(*) from core.quake_event where ds = %s", (DS,)).fetchone()[0] > 0
     assert "volume monitor failed" in caplog.text
+
+
+def weather_with_new_generationtime():
+    items = json.loads(WEATHER)
+    for item in items:
+        item["generationtime_ms"] += 1.0
+    return json.dumps(items).encode()
+
+
+def input_digests(conn, dag_id):
+    return [d for (d,) in conn.execute(
+        "select input_sha256 from ops.run_log where dag_id = %s order by logged_at", (dag_id,)
+    )]
+
+
+def test_weather_refetch_differing_only_in_generationtime_keeps_the_partition_hash(db, store, monkeypatch):
+    store.land("open_meteo", DS, WEATHER)
+    job = WeatherJob(store.root)
+    job.run(db, DS, "first", 1)
+    before = current_hash(db, "weather_hourly_hash", DS)
+
+    refetched = weather_with_new_generationtime()
+    assert refetched != WEATHER
+    monkeypatch.setattr(sources, "fetch_weather", lambda ds, cities: refetched)
+    assert len(land_weather(store, DS, refetch=True)) == 2
+    job.run(db, DS, "second", 1)
+
+    first, second = input_digests(db, "weather_hourly")
+    assert first == hashlib.sha256(WEATHER).hexdigest()
+    assert second == hashlib.sha256(refetched).hexdigest()
+    assert current_hash(db, "weather_hourly_hash", DS) == before
+    assert logged_hashes(db, "core.weather_hourly", DS) == [before, before]
+
+
+def test_quake_refetch_differing_only_in_metadata_generated_keeps_the_partition_hash(db, store, monkeypatch):
+    store.land("usgs", DS, QUAKES)
+    job = QuakeJob(store.root)
+    job.run(db, DS, "first", 1)
+    before = current_hash(db, "quake_event_hash", DS)
+
+    body = json.loads(QUAKES)
+    body["metadata"]["generated"] += 1
+    refetched = json.dumps(body).encode()
+    monkeypatch.setattr(sources, "fetch_quakes", lambda ds: refetched)
+    assert len(land_quakes(store, DS, refetch=True)) == 2
+    job.run(db, DS, "second", 1)
+
+    first, second = input_digests(db, "quake_events")
+    old_sha, new_sha = hashlib.sha256(QUAKES).hexdigest(), hashlib.sha256(refetched).hexdigest()
+    assert old_sha != new_sha
+    assert first == hashlib.sha256(old_sha.encode()).hexdigest()
+    assert second == hashlib.sha256("".join(sorted([old_sha, new_sha])).encode()).hexdigest()
+    assert current_hash(db, "quake_event_hash", DS) == before
+    assert logged_hashes(db, "core.quake_event", DS) == [before, before]

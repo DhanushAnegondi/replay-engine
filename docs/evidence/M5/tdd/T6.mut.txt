@@ -1,0 +1,12 @@
+E       AssertionError: assert 'b812321da57f...ad0b424f61412' == 'bd2ece5bc87b...753fb0e7e6c9f'
+E         
+E         - bd2ece5bc87b79a0e3e71c13d31234ad56b6970380f4272d1c5753fb0e7e6c9f
+E         + b812321da57fc77ecc73032858d5a955a9b3af129375ff7f9eaad0b424f61412
+FAILED tests/integration/test_jobs.py::test_weather_refetch_differing_only_in_generationtime_keeps_the_partition_hash
+1 failed, 1 passed, 24 deselected in 0.54s
+E       AssertionError: assert '25506034072e...095f4542ad3a1' == '3a3b8ac44c56...e30de314bfb06'
+E         
+E         - 3a3b8ac44c56b2e8ff45fd1885ed0e4c4c2a829f0708f911df6e30de314bfb06
+E         + 25506034072ef69d2402e33bdff136dcd8e274c4a4f31c7113d095f4542ad3a1
+FAILED tests/integration/test_jobs.py::test_quake_refetch_differing_only_in_metadata_generated_keeps_the_partition_hash
+1 failed, 1 passed, 24 deselected in 0.57s
