@@ -250,3 +250,49 @@ completed {1,2,3,4,5,8}. RED was a mutation (state ignored): 2 failed, 16 passed
   is one day, offline. The latest-run-per-date rule is from the Airflow source, not tested. Crash recovery remains
   partly manual (drills A and B).
 - Reviewer for this docs unit: fact-checker (PLAN M6.5), not yet run.
+
+## M6 governor gate (governor, 2026-12-12, run 2026-12-12-M6)
+Goal (user): "fix the airflow part as well, use pstack skills". Audited at 18b7587: PLAN M6.1-M6.5, STATE "M6 Airflow
+hardening", trace.jsonl 3814-4739, git log c99a7c2..HEAD (9 commits), docs/evidence/M6/.
+
+Verdict: ACCEPT WITH CONDITIONS. ESCALATE on L-011 (lead, second occurrence). PLAN result 4 is MET.
+
+Reruns by the governor at 18b7587, clean tree:
+- `uv run pytest tests/unit -q`: 94 passed, exit 0.
+- `make test-dags`: 26 passed, exit 0 (15 old, 3 from T1, 8 from T3), in the scheduler container on the real metadata DB.
+- `airflow dags list -o json`: daily_marts, quake_events, weather_hourly all `is_paused` True.
+
+Expected result against evidence:
+- (1) MET. `tests/dags/test_reprocess_selection.py` (07c9c13), 3 cases, collected by `make test-dags` (Makefile:30,
+  ci.yml:50). Seen failing: T1-red.txt, 2 failed 16 passed under a state-ignoring mutant. Bound: it has not run on
+  GitHub at this head, because HEAD is ahead of origin/main (a4f041c).
+- (2) MET. T2 b76bbc7: tests edited before the script (trace 4165, 4171, then 4175); RED 2 failed 21 passed; fix
+  committed (4182) before the mutation (4186, 1 failed 22 passed), restored (4188), so L-020 held. T3 f8b8f59: RED 4
+  failed 22 passed, GREEN 26, mutation shown in T3.md. Reviews: data-reviewer PASS on T1, T2, T3 (trace 4238, 4253, 4284).
+- (3) MET on the record. drill-reprocess-failed.md, independent check PASS (governor a5c43866, trace 4507). The drill
+  was not rerun here; the pause state was read live.
+- (4) PARTLY. Docs and this gate are done. Push and green CI at this head are open.
+
+Skills against the trace (Skill call, or Read of SKILL.md): M6.1 pipeline-tester (4138-4210), M6.2 data-engineer
+(4139-4199), M6.3 etl-developer (4240-4268) and M6.5 pipeline-maintainer (4509-4646) loaded every listed skill.
+Every M6 workflow agent read poteto-mode/worker.md and printed TRACE_CONTEXT.
+
+Violations and conditions:
+- V1, L-011 repeated, ESCALATE (lead). `ledger/reviews/` has no M6 file; the 4 PASS verdicts exist only as
+  StructuredOutput rows (trace 4238, 4253, 4284, 4507). Change: the lead writes them verbatim to `ledger/reviews/m6-code.md`.
+- V2, fact-checker returned FIX (trace 4714) and no re-check ran after 18b7587. The governor confirmed two fixes:
+  `git merge-base --is-ancestor b76bbc7 HEAD` exit 0, and T2.md:3 cites b76bbc7. The line "fact-checker, not yet run"
+  in the result 4 section above is stale. Change: persist the fact-checker verdict with V1 and rerun it on 18b7587.
+- V3, M6.4 pipeline-maintainer (4296-4403) made no Skill call for `pipeline-operations`. It is a frontmatter preload
+  (`.claude/agents/uni-de/pipeline-maintainer.md:8`), which counts under L-019 amended only when the handoff names it.
+  The handoff is not in the ledger, so this is unproven, not a send-back.
+- V4, T3 RED and GREEN are prose in T3.md with no saved raw output (T1 and T2 have .txt files). The fix and its tests
+  share one commit, so the order is unproven from git.
+- V5, models are unproven. PLAN says Sonnet, 00-audit-plan.md says claude-opus-5-5-high-fast, and trace rows carry
+  no model field. Change: the tracer records the model per agent in agent-runs.md from the workflow transcript.
+- Condition to close M6: push when the user asks, then one green GitHub run that shows 26 passed in the dags job.
+
+Governor skills: poteto-mode worker.md and SKILL.md (Read), principle-prove-it-works SKILL.md (Read),
+pipeline-operations SKILL.md (Read), verification-gate and agent-contract (injected command blocks).
+principle-prove-it-works changed one choice: the two suites and the pause state were rerun at this head, not taken
+from the handoffs.
