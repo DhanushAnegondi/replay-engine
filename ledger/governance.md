@@ -37,3 +37,15 @@
 - ci.yml:48 bind-mount dirs created as root: FIXED b6ffcb0 (`make up` creates logs/ data/ first); actionlint exit 0.
 - LATER, not scheduled: lock test does not prove stage+audit are locked; obskit `where` is trusted SQL; Spark partial-write retry test.
 - Verdicts: M1.2, M2.4 ship after b6ffcb0; M2.2 ship; M1.1 ship after R18.
+
+## Data review M1.3/M1.4/M2.1 (data-reviewer, Neon, 2026-12-12) - lead rulings
+- M1.3 reconcile checks compare only counts/sums: ACCEPTED. Symmetric-difference reconciliation vs SQL recomputed from
+  core; completeness from 24 x city count; empty checks folder raises. data-quality-checker (Sonnet, worktree).
+- M1.3 `-- why:` comments in SQL checks: OVERRULED. They state the rule's intent, not the code (CLAUDE.md bans restating).
+- M1.4: SHIP. LATER: migrate.apply without an advisory lock (compose runs one migrate service; acceptable), stage daily
+  indexes, unlock masking errors on a dropped connection.
+- M2.1 planner runs marts without the other upstream: ACCEPTED, upstream gate in backfill.py (fail fast, names days).
+- M2.1 day_states counts non-backfill runs; AlreadyRunningBackfill exits 3; `--reprocess failed` leaves marts stale:
+  ACCEPTED. Filter run_type backfill, wait for the active backfill, downstream steps always reprocess completed.
+- M2.1 default --max-active-runs 4 overrides marts' 2: ACCEPTED, default 2. data-engineer (Opus, worktree).
+- LATER: unpause starts the live schedule (documented L-008); exit 3 on a transient scheduler restart while polling.
