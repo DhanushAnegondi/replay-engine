@@ -55,7 +55,7 @@ the hash must equal the earlier ones.
 uv run python scripts/backfill.py --dag weather_hourly --from <d1> --to <d2> --replay
 ```
 `--replay` and `--refetch` imply `--reprocess completed` (T9, commit `71d4f5a`, on main; without it a fully
-backfilled range lists 0 runs: D7a, D7b). `land` ends `success` (about 0.2 s per run, D7a): it adopts the files on
+backfilled range lists 0 runs: D7a, D7b). `land` ends `success` (0.06 to 0.16 s on the one day logged, D7a): it adopts the files on
 disk into `raw.landed_file` and never fetches. A missing file fails closed (R22, D1): no ledger row gives the R22
 error from `land`; a ledger row whose file is gone gives `RawIntegrityError ... unreadable` from the load, a failed
 `ops.run_log` row and a `run_failed` alert, and core is untouched. Replay into an emptied core: also
@@ -95,10 +95,12 @@ Deleted events arrive as `deleted` tombstones (R20; Q1 2024: 38, D7b); marts cou
 cap is an HTTP 400, not a truncation: keep windows daily.
 
 ### Bad raw file
-A bad raw file fails its day on every rerun, because raw is append-only and load reads every file of the day
-(D2-D5). Recovery, not yet drilled: delete the `raw.landed_file` row and the file, then run the refetch above for
-that day. Check with `select * from ops.alert order by alert_id desc limit 5`: the failed `ops.run_log` row has
-zero counts, so the reject count is only in the alert detail (D2-D5).
+A corrupt, unreadable or misnamed raw file fails the `land` task on every rerun: `adopt` raises `RawIntegrityError`
+before load runs, so there is no `ops.run_log` row and no `run_failed` alert, only the Airflow `task_failed:land`
+alert. A file missing while its ledger row stays fails in `load` instead (D1; quakes read every file of the day,
+weather only the newest) and does write the failed row and the alert. Recovery, not yet drilled: delete the `raw.landed_file` row and the file, then run the refetch above for
+that day. For the load-side cases, check with `select * from ops.alert order by alert_id desc limit 5`: the failed
+`ops.run_log` row has zero counts, so the reject count is only in the alert detail (D2-D5, a parse reject).
 
 ### Offline replay (network cut, from D7a)
 Cut: `docker network create --internal replay_offline_net`; for each of postgres, airflow-apiserver,

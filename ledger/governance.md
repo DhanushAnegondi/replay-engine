@@ -117,7 +117,7 @@ plan in docs/evidence/M5/00-audit-plan.md.
   it, marts and checks count only non-deleted events. If the live check shows deleted events do not carry a
   newer `updated`, fall back to docs only and say so.
 - R21: raw keeps the exact API bytes. No canonicalisation. Determinism is proven on core rows and partition
-  hashes (the APIs differ per call only in generationtime_ms / metadata.generated, shown live).
+  hashes (Open-Meteo differs per call only in generationtime_ms, shown live; USGS bodies were byte-identical across two calls 3 s apart, D3a, so metadata.generated differing is not shown for USGS).
 - R22: a replay run lands from disk only (adopt) and fails if a raw file is missing; it never fetches.
 - Accepted as planned: T1 body check before land, T4 adopt integrity error, T5 inclusive-endtime filter,
   T6 envelope determinism tests. Dropped with reasons in the plan table.
