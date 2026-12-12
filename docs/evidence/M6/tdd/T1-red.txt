@@ -1,0 +1,50 @@
+docker compose exec -T airflow-scheduler python -m pytest /opt/airflow/tests/dags -q
+...............FF.                                                       [100%]
+=================================== FAILURES ===================================
+_ test_airflow_private_do_dry_run_selects_dates_per_reprocess_behavior[failed] _
+
+session = <sqlalchemy.orm.session.Session object at 0x7533081932c0>
+behavior = <ReprocessBehavior.FAILED: 'failed'>
+
+    @pytest.mark.parametrize("behavior", list(ReprocessBehavior))
+    def test_airflow_private_do_dry_run_selects_dates_per_reprocess_behavior(session, behavior):
+        infos = _do_dry_run(
+            dag_id=DAG_ID, from_date=DAY1, to_date=DAY1 + timedelta(days=7),
+            reverse=False, reprocess_behavior=behavior, session=session,
+        )
+>       assert {i.logical_date.day for i in infos} == SELECTED[behavior]
+E       assert {1, 2, 3, 4, 5, 6, ...} == {2, 4, 5, 8}
+E         
+E         Extra items in the left set:
+E         1
+E         3
+E         6
+E         7
+E         Use -v to get more diff
+
+tests/dags/test_reprocess_selection.py:67: AssertionError
+_ test_airflow_private_do_dry_run_selects_dates_per_reprocess_behavior[completed] _
+
+session = <sqlalchemy.orm.session.Session object at 0x7533081932c0>
+behavior = <ReprocessBehavior.COMPLETED: 'completed'>
+
+    @pytest.mark.parametrize("behavior", list(ReprocessBehavior))
+    def test_airflow_private_do_dry_run_selects_dates_per_reprocess_behavior(session, behavior):
+        infos = _do_dry_run(
+            dag_id=DAG_ID, from_date=DAY1, to_date=DAY1 + timedelta(days=7),
+            reverse=False, reprocess_behavior=behavior, session=session,
+        )
+>       assert {i.logical_date.day for i in infos} == SELECTED[behavior]
+E       assert {1, 2, 3, 4, 5, 6, ...} == {1, 2, 3, 4, 5, 8}
+E         
+E         Extra items in the left set:
+E         6
+E         7
+E         Use -v to get more diff
+
+tests/dags/test_reprocess_selection.py:67: AssertionError
+=========================== short test summary info ============================
+FAILED tests/dags/test_reprocess_selection.py::test_airflow_private_do_dry_run_selects_dates_per_reprocess_behavior[failed]
+FAILED tests/dags/test_reprocess_selection.py::test_airflow_private_do_dry_run_selects_dates_per_reprocess_behavior[completed]
+2 failed, 16 passed in 1.57s
+make: *** [Makefile:30: test-dags] Error 1
