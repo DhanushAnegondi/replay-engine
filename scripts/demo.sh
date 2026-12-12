@@ -38,10 +38,10 @@ uv run python scripts/backfill.py --dag weather_hourly --from "$FROM" --to "$TO"
 echo "== 3. after rerun"
 state
 
-echo "== 4. replay: uv run python scripts/backfill.py --dag weather_hourly --from $FROM --to $TO --replay --reprocess completed"
-uv run python scripts/backfill.py --dag weather_hourly --from "$FROM" --to "$TO" --replay --reprocess completed
+echo "== 4. replay: uv run python scripts/backfill.py --dag weather_hourly --from $FROM --to $TO --replay"
+uv run python scripts/backfill.py --dag weather_hourly --from "$FROM" --to "$TO" --replay
 echo "== 5. after replay"
 state
-echo "-- land task state of the replay runs (airflow metadata): expect skipped"
+echo "-- land task state of the replay runs (airflow metadata): expect success (adopted from disk, no API call)"
 docker compose exec -T postgres psql -U airflow -d airflow -c "select ti.run_id, ti.try_number, ti.state from (select distinct on (ti.run_id) ti.run_id, ti.try_number, ti.state from task_instance ti join dag_run dr on dr.dag_id = ti.dag_id and dr.run_id = ti.run_id where ti.dag_id = 'weather_hourly' and ti.task_id = 'land' and dr.run_type = 'backfill' and dr.logical_date between '$FROM' and '$TO' order by ti.run_id, ti.try_number desc) ti order by ti.run_id"
 
