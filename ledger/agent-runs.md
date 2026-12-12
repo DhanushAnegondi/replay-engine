@@ -65,3 +65,65 @@ Line check: 388 rows in lines 88-475 = 334 (M1-M3.1 rows above) + 1 (probe, line
 - Unverified: PLAN.md names code-reviewer and data-reviewer gates for M1.1 to M2.4. No reviewer session appears in lines 88-475. Either they ran outside the trace or they did not run; the trace cannot say which.
 - Brief text is cut to 240 characters in the trace (delegate `input`), so whether briefs carried TRACE_CONTEXT cannot be verified here.
 - `ok:true` caveat (L-005): the trace stores no command output, so an ok:true row that hid a failure cannot be ruled out from the trace. The 9 failure rows in the snapshot each carry an error field.
+
+## M3.2 to M4 and final gate
+
+Source: `ledger/trace.jsonl` lines 476-2129 (ts 2026-12-12T00:59:22 to 01:54:55). Snapshot taken at 2129 lines, sha256 `6de624a3a7284ea1564f117bedd124aab02262cf9c8148ca7a09560b6bd41228`; the file kept growing while this run read it, so rows after 2129 are excluded. Lines 476-493 were in no earlier table (the M1 to M3.1 section stopped at 475), so they are included here. This tracer run's own rows (session 5325c831, lines 2122-2129) are partial and excluded from the totals.
+
+Native delegate children (session map by `delegate_task` title, same order as L-012 asks):
+
+| Agent (delegate title, session) | Lines | Rows | Failed | Skills loaded | Writes (Write/Edit) | First Bash prints TRACE_CONTEXT | Notes |
+|---|---|---|---|---|---|---|---|
+| governor, M1-M3 gate (a6456823, Fable) | 479-518 | 11 | 0 | 0 (frontmatter lists verification-gate, agent-contract) | none | no | L-019 |
+| tracer, M1-M3 (8a8792e9, Haiku) | 481-547 | 22 | 0 | 0 (frontmatter lists run-trace, project-notebook) | none | no | L-019; scratch in `/tmp/claude-1000/scratch` (494), L-015 |
+| diagram-maker, M4.1b fig-5 (d302660f, Sonnet) | 484-521 | 14 | 0 | 3 (diagram-design, verification-gate, ponytail) | none (Bash only) | no | |
+| pipeline-tester, M2.3 (eb3ab9e1, Sonnet) | 530-626 | 29 | 2 (589 exit 1, 602 exit 144) | 3 (pipeline-testing, software-testing, ponytail-review) | 1: tests/integration/test_drills.py (561) | no | no isolation, ran beside R18 (L-016); `sleep 1` (589); reads `tasks/*.output` (593, L-013) |
+| etl-developer, R18 weather refetch (20f897d2, Opus) | 563-599 | 27 | 0 | 4 (pipeline-design-patterns, python-standards, ponytail, ponytail-review) | 1: tests/integration/test_jobs.py (578, Edit) | no | no isolation (L-016); `git add` (599) in shared checkout |
+| data-quality-checker, M1.3 fix (f9134ded, Sonnet) | 606-650 | 23 | 2 (617 exit 127, 643 exit 2) | 4 (data-quality, sql-standards, ponytail, ponytail-review) | none (Bash only) | yes | worktree; scratch in `/tmp/claude-1000/w.bak` and `/tmp/claude-1000/scratch` (642-648, L-015); 643 is `$TMPDIR` unset; commit (650) |
+| data-engineer, M2.1 fix (7fd76618, Opus) | 620-665 | 25 | 0 | 5 (orchestration, pipeline-operations, python-standards, ponytail, ponytail-review) | 2: scripts/backfill.py (655 Write, 657 Edit) | yes | worktree |
+| results-capturer, M4.2 README (7f4bc57c, Sonnet) | 677-785 | 71 | 1 (677 exit 1) | 3 (results-capture, whiteboard, verification-gate) | 3: scripts/demo.sh (708, 712), README.md (779) | yes | largest native child |
+| diagram-maker, M4.1 fig fixes (b00d4509, Sonnet) | 720-773 | 31 | 1 (749 AssertionError, figure layout check) | 3 (stack-diagram, diagram-design, verification-gate) | none (Bash only) | yes | 749 is a real check that failed, then fixed |
+| governor, final gate (2c00f053, Fable) | 2118-2129 | 8 | 0 | 2 (verification-gate, agent-contract) | none | yes | |
+
+Native rows: 10 delegate_task children with a trace session in the table above, plus this tracer run (partial, excluded). External-provider delegates with no trace rows at all (lines 476, 527, 528, 675, 787: antigravity and codex targets) are not counted; see L-018.
+
+Lead orchestrator (session e3218ba9, lines 476-2121): 85 rows (Bash 61, delegate_task 16, Read 4, Workflow 2, ToolSearch 1, t3_background_wait 1). Failed 0 at lead level. Skill calls 0. Write/Edit calls 0; its file changes were Bash git commits and sed edits. Reads a background task output file at 1608 (and 1609), the L-013 pattern by the orchestrator itself.
+
+Workflow agents (agent_type `workflow-subagent`, session e3218ba9; launched by the two Workflow calls at 788 and 1619):
+
+| Workflow run | Launch line | Agents (journal) | Unique tool calls | Tool errors (transcripts) | Skills | Write/Edit | TRACE_CONTEXT in brief | Identical Bash 3+ |
+|---|---|---|---|---|---|---|---|---|
+| wf_e7e0c844-04e, readme-adversarial-factcheck (Find 6, Verify 98, Synthesize 1) | 788 (01:34:24) | 105 | 607 (Bash 435, WebFetch 38, Read 14, ToolSearch 12, WebSearch 3, StructuredOutput 105) | 4 | 0 | 0 | 0 of 105 | 0 |
+| wf_d7acbc48-cf3, readme-fix-verify (Verify 54, Report 1) | 1619 (01:47:16) | 55 | 379 (Bash 301, WebFetch 15, ToolSearch 7, Read 1, StructuredOutput 55) | 4 | 0 | 0 | 0 of 55 | 0 |
+
+Totals for workflows: 160 agents, 986 unique tool calls in transcripts. Trace cross-check: 985 tool rows (978 PostToolUse, 7 PostToolUseFailure) carry 160 distinct `agent_id`s; one agent differs by one call, and the transcripts show 8 tool errors against the trace's 7 failure rows. The earlier raw counts (1052 and 669 tool uses) double-counted repeated assistant rows; the deduplicated counts above are the ones to use.
+
+Failed calls in range (13): 589 eb3ab9e1 exit 1 (`kill` of two PIDs, then `cp`; cause not in trace); 602 eb3ab9e1 exit 144 (`pkill -f`); 617 f9134ded exit 127 (`ugrep` on a missing `sql/*.sql`); 643 f9134ded exit 2 (`$TMPDIR` unset); 677 results-capturer exit 1; 749 diagram-maker AssertionError (layout check); workflow rows 888, 964 (`origin/main` unknown, the repo has no origin remote), 1193, 1833, 1960, 1981, 2099. Tool output is not in the trace (L-005 caveat), so exit codes without error text are not diagnosed.
+
+Repeats of existing lessons:
+- L-012: 5 of 10 traced native children did not print TRACE_CONTEXT first: governor M1-M3 (477), tracer M1-M3 (478), diagram-maker M4.1b (483), pipeline-tester M2.3 (529), R18 (562). All 160 workflow agents also lacked it (new form, L-017).
+- L-013: 593 (eb3ab9e1 `tail` of `tasks/bufdp1x0h.output`) and 1608-1609 (orchestrator reads `tasks/wlgswkh1i.output`).
+- L-015: 494 (tracer `mkdir -p /tmp/claude-1000/scratch`), 642-648 (f9134ded `/tmp/claude-1000/w.bak`, `/tmp/claude-1000/scratch`).
+- L-016: 529 (M2.3) and 562 (R18) ran in the same checkout with no isolation, overlapping 01:05:05 to 01:08:17. The kill at 589 falls inside that window.
+
+Not repeats: L-014 (0 bare `pytest tests` calls), L-001 (0 `SKILL.md` reads via Bash in range), L-004 (no apt calls).
+
+Loops: no identical Bash command 3 or more times in any transcript (workflow agents checked on full input). In the lead-level trace, the `SCR=` prefix repeats are a 240-character truncation artifact, not a loop.
+
+Skipped skills (frontmatter preloads): governor M1-M3 loaded 0 of 2 listed skills; tracer M1-M3 loaded 0 of 2. Workflow agents loaded 0 skills and their briefs named none; logged as a brief gap under L-017, not as a skipped skill, because no PLAN row names skills for them.
+
+### Project totals (trace lines 1-2129, frozen snapshot)
+
+- Trace rows: 2129. Tool rows: 1803 (failed 22: lead-level 15, workflow 7).
+- Agents: 26 lead-type sessions (orchestrator, delegate children, M0 and M1 sessions); 2 Agent-tool subagents (governor, tracer); 160 workflow agents. 5 further external-provider delegates have no trace rows.
+- Skill calls: 76. Most used: ponytail 14, ponytail-review 12, python-standards 7, verification-gate 5.
+- Identical Bash 3+ loops: 0 new in lines 476-2129; none in lines 1-475 (the M1 to M3.1 section recorded L-012 as a near-loop).
+- Skipped skills: governor M1-M3 and tracer M1-M3 (frontmatter preloads); workflow agents, brief gap.
+
+### Hotspots
+
+- eb3ab9e1 (M2.3 pipeline-tester): 2 failed calls, kill/pkill of processes in a shared checkout, polling of a task output file, no isolation.
+- f9134ded (M1.3 fix): 2 failed calls and scratch outside the scratchpad (L-015).
+- Workflow runs: 7 failed rows, 0 TRACE_CONTEXT in 160 briefs (L-017).
+- External-provider delegates: 5 of 16 `delegate_task` calls are untraceable (L-018).
+- R18 and M2.3 concurrent without isolation (L-016): the same incident class as the lessons record, repeated in the brief template only as an unapplied rule.
