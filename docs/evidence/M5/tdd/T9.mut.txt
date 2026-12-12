@@ -1,0 +1,58 @@
+..............FF...                                                      [100%]
+=================================== FAILURES ===================================
+_ test_replay_and_refetch_rerun_done_days_unless_reprocess_is_explicit[flags1-completed] _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c99c3e60500>
+flags = ['--replay'], expected = 'completed'
+
+    @pytest.mark.parametrize(
+        ("flags", "expected"),
+        [
+            ([], "none"),
+            (["--replay"], "completed"),
+            (["--refetch"], "completed"),
+            (["--replay", "--reprocess", "failed"], "failed"),
+            (["--refetch", "--reprocess", "none"], "none"),
+            (["--reprocess", "failed"], "failed"),
+        ],
+    )
+    def test_replay_and_refetch_rerun_done_days_unless_reprocess_is_explicit(monkeypatch, flags, expected):
+>       assert reprocess_of(root_backfill_argv(monkeypatch, *flags)) == expected
+E       AssertionError: assert 'none' == 'completed'
+E         
+E         - completed
+E         + none
+
+tests/unit/test_backfill_script.py:138: AssertionError
+----------------------------- Captured stdout call -----------------------------
+weather_hourly 2024-01-01..2024-01-02: 2 success, 0 failed []
+_ test_replay_and_refetch_rerun_done_days_unless_reprocess_is_explicit[flags2-completed] _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c99c3e378c0>
+flags = ['--refetch'], expected = 'completed'
+
+    @pytest.mark.parametrize(
+        ("flags", "expected"),
+        [
+            ([], "none"),
+            (["--replay"], "completed"),
+            (["--refetch"], "completed"),
+            (["--replay", "--reprocess", "failed"], "failed"),
+            (["--refetch", "--reprocess", "none"], "none"),
+            (["--reprocess", "failed"], "failed"),
+        ],
+    )
+    def test_replay_and_refetch_rerun_done_days_unless_reprocess_is_explicit(monkeypatch, flags, expected):
+>       assert reprocess_of(root_backfill_argv(monkeypatch, *flags)) == expected
+E       AssertionError: assert 'none' == 'completed'
+E         
+E         - completed
+E         + none
+
+tests/unit/test_backfill_script.py:138: AssertionError
+----------------------------- Captured stdout call -----------------------------
+weather_hourly 2024-01-01..2024-01-02: 2 success, 0 failed []
+=========================== short test summary info ============================
+FAILED tests/unit/test_backfill_script.py::test_replay_and_refetch_rerun_done_days_unless_reprocess_is_explicit[flags1-completed]
+FAILED tests/unit/test_backfill_script.py::test_replay_and_refetch_rerun_done_days_unless_reprocess_is_explicit[flags2-completed]
+2 failed, 17 passed in 0.05s
